@@ -29,6 +29,12 @@ pub enum Found {
     Missing,
     /// It is there but `--version` failed or said something else: why.
     Broken { exe: PathBuf, why: String },
+    /// The command line's judged look (`find_in` with `walk::Reach::Here`, B-Repos-1): this
+    /// candidate is on another machine, reached through a link, named oddly or not walkable, so it
+    /// was neither looked at further nor started, and no later candidate was used instead (the
+    /// window would have used this one). `why`: a `discover::Off` word (`off_machine`, `link`,
+    /// `odd_name`, `device`, `not_checked`).
+    Refused { exe: PathBuf, why: &'static str },
 }
 
 impl Found {
@@ -157,16 +163,85 @@ pub fn fresh_path() -> Option<String> {
 /// the usual folders. Every candidate is a full path; the first that is a file is asked its
 /// version.
 pub fn find(chosen: Option<&Path>) -> (Found, Vec<PathBuf>) {
-    let env = |k: &str| std::env::var(k).ok();
-    let path = fresh_path().or_else(|| env("Path")).unwrap_or_default();
-    let mut order = search_order(&path, &env);
-    if let Some(c) = chosen.filter(|c| named_git_exe(c) && c.is_absolute()) {
-        order.insert(0, c.to_path_buf());
-    }
+    let (order, _) = candidates(chosen);
     for p in &order {
         if is_file(p) {
             return (probe(p), order);
         }
     }
     (Found::Missing, order)
+}
+
+/// The candidates in order: the chosen git.exe (when it is named git.exe and absolute), then PATH
+/// and the usual folders (`search_order`); and whether the first is the chosen one.
+fn candidates(chosen: Option<&Path>) -> (Vec<PathBuf>, bool) {
+    let env = |k: &str| std::env::var(k).ok();
+    let path = fresh_path().or_else(|| env("Path")).unwrap_or_default();
+    let mut order = search_order(&path, &env);
+    let chosen = chosen.filter(|c| named_git_exe(c) && c.is_absolute());
+    if let Some(c) = chosen {
+        order.insert(0, c.to_path_buf());
+    }
+    (order, chosen.is_some())
+}
+
+/// What the command line's look at one git.exe candidate says (B-Repos-1, REPOS3-N-3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Judged {
+    /// A plain file held by the guard's walk (`walk::hold`: the path rule with no server, a
+    /// junction on the way judged by its target on this PC, as VibePath judges PATH folders; the
+    /// plain path proved to name the walked file): its plain path.
+    Held(PathBuf),
+    /// Never started and never looked into further, with why: nothing there (`not_found`), a file
+    /// on the way (`not_a_folder`), a folder where the file should be (`not_a_file`), off this
+    /// machine (`off_machine`: a share by its text, or a network drive by Windows' own table,
+    /// nothing asked), a folder Windows will not let even be passed (`unknown_folder`: it denies
+    /// traverse and synchronize as well; a step that only cannot be LOOKED at is passed blind by the
+    /// guard's walk, nothing followed, and the candidate below it is judged as any other).
+    Passed(&'static str),
+    /// Something IS there and is judged bad (reached through a link, a name ending in a dot or a
+    /// space, a placeholder, a device, a step that changed): a `discover::Off` word.
+    Refused(&'static str),
+}
+
+/// The command line's look at one candidate (`Judged`).
+pub fn judged(p: &Path) -> Judged {
+    use crate::cli_guard::WalkRefusal as W;
+    use crate::discover::Off;
+    match crate::walk::hold(p, true) {
+        Ok(h) if h.is_folder() => Judged::Passed("not_a_file"),
+        Ok(h) => Judged::Held(h.path().to_path_buf()),
+        Err((Off::OffMachine, None) | (_, Some(W::Network))) => Judged::Passed("off_machine"),
+        Err((_, Some(W::Missing { .. }))) => Judged::Passed("not_found"),
+        Err((_, Some(W::NotAFolder))) => Judged::Passed("not_a_folder"),
+        Err((_, Some(W::Os(_)))) => Judged::Passed("unknown_folder"),
+        Err((off, _)) => Judged::Refused(off.word()),
+    }
+}
+
+/// `find` with a reach, and the candidates passed over with why. `Ask` is `find`. `Here` (the
+/// command line) judges each candidate before anything stats or starts it (`judged`): one passed
+/// over is never started (REPOS3-N-3); one judged bad ends the search (`Found::Refused`), since the
+/// window would have run it, so no later git is used in its place; the first held file is asked
+/// its version by its proved plain path. The git chosen in the window is the person's explicit
+/// choice: anything but nothing there (or a folder, as the window passes over) ends the search.
+pub fn find_in(chosen: Option<&Path>, reach: crate::walk::Reach) -> (Found, Vec<(PathBuf, &'static str)>) {
+    if reach == crate::walk::Reach::Ask {
+        return (find(chosen).0, Vec::new());
+    }
+    let (order, first_chosen) = candidates(chosen);
+    first_held(&order, first_chosen, &judged, &probe)
+}
+
+/// `find_in`'s search over `order` (the first the chosen git when `first_chosen`).
+fn first_held(order: &[PathBuf], first_chosen: bool, judge: &dyn Fn(&Path) -> Judged, probe: &dyn Fn(&Path) -> Found) -> (Found, Vec<(PathBuf, &'static str)>) {
+    let mut passed = Vec::new();
+    for (i, p) in order.iter().enumerate() {
+        match judge(p) {
+            Judged::Held(plain) => return (probe(&plain), passed),
+            Judged::Passed(why) if !(i == 0 && first_chosen) || matches!(why, "not_found" | "not_a_folder" | "not_a_file") => passed.push((p.clone(), why)),
+            Judged::Passed(why) | Judged::Refused(why) => return (Found::Refused { exe: p.clone(), why }, passed),
+        }
+    }
+    (Found::Missing, passed)
 }

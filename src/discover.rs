@@ -143,6 +143,14 @@ pub enum Off {
     Alternates,
     /// A `.git` file (or a `commondir`/`gitdir` file) the command line cannot read strictly.
     GitFile,
+    /// A name in the repo's folders (or on the way to them) that is not one plain name: a trailing
+    /// dot or space, which git (and Windows) drop when they open it, so git would read another
+    /// folder than the one looked at (A-Repos-1).
+    OddName,
+    /// A folder git would read could not be listed, or the folder git would run in could not be
+    /// walked as itself (Windows' refusal, a cloud placeholder, a step that changed): not known to
+    /// be safe, so not opened (A-Repos-2). Its word is `not_checked`.
+    Unlisted,
 }
 
 impl Off {
@@ -158,6 +166,8 @@ impl Off {
             Off::ConfigInclude => "config_include",
             Off::Alternates => "alternates",
             Off::GitFile => "git_file",
+            Off::OddName => "odd_name",
+            Off::Unlisted => "not_checked",
         }
     }
     /// In a sentence (the window never shows one: its walk never makes it).
@@ -172,6 +182,8 @@ impl Off {
             Off::ConfigInclude => "not opened: its config includes another file",
             Off::Alternates => "not opened: it borrows objects from another store",
             Off::GitFile => "not opened: a .git file that cannot be read strictly",
+            Off::OddName => "not opened: a name ending in a dot or a space, which git would read as another",
+            Off::Unlisted => "not opened: a folder git would read could not be looked through first",
         }
     }
 }

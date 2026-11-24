@@ -132,9 +132,75 @@ pub fn command(reach: crate::walk::Reach) -> Vec<&'static str> {
     c
 }
 
+/// Why the command line skips a fetch whose remotes git would rewrite (`as_judged`): the cli's
+/// `rewritten_by_settings`.
+pub const REWRITTEN: &str = "the person's own git settings rewrite this remote (url.<base>.insteadOf): fetch it yourself";
+
+/// The command line's net for one fetch (REPOS3-N-5): git may use exactly the transports the look
+/// judged the repo's remote URLs to need (`ConfigCheck::protocols`: `file`, `https`, `ssh`) and no
+/// other: `GIT_ALLOW_PROTOCOL` holds only those (git then refuses any other transport, a remote
+/// helper and `ext` included, before it starts anything), `protocol.allow=never` with
+/// `protocol.<each>.allow=always` says the same in config; and unless ssh was judged,
+/// `GIT_SSH_COMMAND`, `GIT_SSH` and `core.sshCommand` name a program that cannot run (in the hooks
+/// folder that does not exist), so a text git reads as an ssh host starts no ssh and asks no name.
+/// The arguments (after the fetch's own switches) and the environment (added to the fetch only).
+pub fn net(protocols: &[&str], no_ssh: &std::path::Path) -> (Vec<String>, Vec<(std::ffi::OsString, std::ffi::OsString)>) {
+    let mut args: Vec<String> = vec!["-c".into(), "protocol.allow=never".into()];
+    for p in protocols {
+        args.extend(["-c".to_string(), format!("protocol.{p}.allow=always")]);
+    }
+    let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = vec![("GIT_ALLOW_PROTOCOL".into(), protocols.join(":").into())];
+    if !protocols.contains(&"ssh") {
+        // Forward slashes: git hands an ssh command to its shell, which reads `\` as an escape.
+        let nope = no_ssh.to_string_lossy().replace('\\', "/");
+        args.extend(["-c".to_string(), format!("core.sshCommand={nope}")]);
+        env.push(("GIT_SSH_COMMAND".into(), nope.clone().into()));
+        env.push(("GIT_SSH".into(), nope.into()));
+    }
+    (args, env)
+}
+
+/// Whether git, asked with no network (`git remote`, `git remote get-url --all` and `--push
+/// --all`, as reads), names exactly the remotes and URLs the look judged, byte for byte: the
+/// person's own global or system settings (`url.<base>.insteadOf`, `pushInsteadOf`, a remote of
+/// their own) can make git open another text than the one judged. A remote name that starts with
+/// `-` is never handed to git (false).
+pub fn as_judged(ctx: &Ctx, repo: &std::path::Path, config: &crate::read::ConfigCheck) -> bool {
+    let lines = |out: Vec<u8>| -> Option<Vec<String>> { String::from_utf8(out).ok().map(|s| s.lines().map(|l| l.trim_end_matches('\r').to_string()).filter(|l| !l.is_empty()).collect()) };
+    let ask = |cmd: &[&str]| ctx.call(repo, &[], cmd, crate::run::READ_TIMEOUT, false).ok().and_then(lines);
+    let mut names: Vec<&str> = config.fetch_urls.iter().chain(&config.push_urls).map(|(n, _)| n.as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    let Some(mut listed) = ask(&["remote"]) else { return false };
+    listed.sort_unstable();
+    if listed != names || names.iter().any(|n| n.starts_with('-')) {
+        return false;
+    }
+    names.iter().all(|n| {
+        let of = |v: &[(String, String)]| v.iter().filter(|(m, _)| m == n).map(|(_, u)| u.clone()).collect::<Vec<String>>();
+        let (fetch, push) = (of(&config.fetch_urls), of(&config.push_urls));
+        let push = if push.is_empty() { fetch.clone() } else { push };
+        ask(&["remote", "get-url", "--all", "--", n]) == Some(fetch) && ask(&["remote", "get-url", "--push", "--all", "--", n]) == Some(push)
+    })
+}
+
 /// Fetch one repo (its common git folder). The config is checked again first (with the context's
 /// reach: the command line's also looks again at every file and path git would open).
 pub fn fetch(ctx: &Ctx, found: &Found) -> Outcome {
+    let (given_ctx, given_found) = (ctx, found);
+    // The command line: held again where git will run, as the read holds it (A-Repos-1).
+    let held;
+    let (ctx, found) = if ctx.reach == crate::walk::Reach::Here {
+        match crate::read::hold_found(ctx, found, &[]) {
+            Ok(h) => {
+                held = h;
+                (&held.0, &held.1)
+            }
+            Err((off, _)) => return Outcome::Skipped(off.words().into()),
+        }
+    } else {
+        (ctx, found)
+    };
     let config = crate::read::check_config_in(found, ctx.home.as_deref(), ctx.reach);
     if let Some((off, _)) = &config.off {
         return Outcome::Skipped(off.words().into());
@@ -159,8 +225,37 @@ pub fn fetch(ctx: &Ctx, found: &Found) -> Outcome {
     let Some(mut overrides) = crate::gitconfig::filter_overrides(&config.filters) else {
         return Outcome::Skipped("its config names a filter that cannot be switched off; fetch it yourself".into());
     };
+    // The command line: the local path remotes the look took are held as well, proved again with
+    // the repo right before the fetch starts and kept held while it runs (REPOS3-N-1, N-4).
+    let with_remotes;
+    let ctx = if ctx.reach == crate::walk::Reach::Here && !config.local_remotes.is_empty() {
+        match crate::read::hold_found(given_ctx, given_found, &config.local_remotes) {
+            Ok(h) if h.1.path == found.path => {
+                with_remotes = h;
+                &with_remotes.0
+            }
+            Ok(_) => return Outcome::Skipped(crate::read::NOT_HELD.into()),
+            Err((off, _)) => return Outcome::Skipped(off.words().into()),
+        }
+    } else {
+        ctx
+    };
     let mut args: Vec<String> = FETCH_SWITCHES.iter().map(|s| s.to_string()).collect();
     args.append(&mut overrides);
+    // The command line: git itself says the remotes are exactly what the look judged (no
+    // `url.*.insteadOf` of the person's own settings rewrites them), then the net (REPOS3-N-5).
+    let netted;
+    let ctx = if ctx.reach == crate::walk::Reach::Here {
+        if !as_judged(ctx, &found.path, &config) {
+            return Outcome::Skipped(REWRITTEN.into());
+        }
+        let (net_args, net_env) = net(&config.protocols, &ctx.hooks.join("no-ssh.exe"));
+        args.extend(net_args);
+        netted = Ctx { fetch_env: net_env, ..ctx.clone() };
+        &netted
+    } else {
+        ctx
+    };
     match ctx.call(&found.path, &args, &command(ctx.reach), crate::run::FETCH_TIMEOUT, true) {
         Ok(_) => Outcome::Fetched,
         Err(f) if f.short.starts_with("timed out") => {

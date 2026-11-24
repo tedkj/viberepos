@@ -616,6 +616,9 @@ impl App {
             gitexe::Found::TooOld(g) => GitState::TooOld(g.clone()),
             gitexe::Found::Missing => GitState::Missing,
             gitexe::Found::Broken { exe, why } => GitState::Broken { exe: exe.clone(), why: why.clone() },
+            // The command line's judged look only (`gitexe::find_in` with `Reach::Here`): never
+            // made for the window, whose `gitexe::find` is unchanged.
+            gitexe::Found::Refused { exe, why } => GitState::Broken { exe: exe.clone(), why: format!("refused: {why}") },
         };
         if let Some(c) = &chosen {
             let used = found.git().is_some_and(|g| g.exe.as_os_str().eq_ignore_ascii_case(c.as_os_str()));

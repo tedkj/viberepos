@@ -81,6 +81,19 @@ pub struct ConfigCheck {
     /// `.git\modules`, a nested repo, a worktree record): that folder, as a path under the repo
     /// (REPOS-S-1). The parent is not opened either.
     pub inside: Option<String>,
+    /// The command line's local path remotes it took (`gitconfig::here_local`, each a repo that
+    /// passed the same look): held again, and kept held, while a fetch runs (`fetch::fetch`,
+    /// REPOS3-N-1/N-4). Empty for the window.
+    pub local_remotes: Vec<PathBuf>,
+    /// The command line's: each remote's `url` and `pushurl` values as its config writes them (by
+    /// remote name), asked of git again right before a fetch (`git remote get-url`): the person's
+    /// own settings must not rewrite them. Empty for the window.
+    pub fetch_urls: Vec<(String, String)>,
+    pub push_urls: Vec<(String, String)>,
+    /// The command line's: the transports those URLs were judged to need (`gitconfig::
+    /// here_protocol`: `file`, `https`, `ssh`), the only ones its fetch lets git use (the net,
+    /// REPOS3-N-5). Empty for the window.
+    pub protocols: Vec<&'static str>,
 }
 
 impl ConfigCheck {
@@ -185,14 +198,86 @@ pub struct Ctx {
     /// How far paths the repo's files name are followed (`walk::Reach`): the window's `Ask`, or
     /// the command line's `Here` (checked before any git call: `here_only`).
     pub reach: crate::walk::Reach,
+    /// The command line's hold on the repo (`hold_found`, A-Repos-1, REPOS3-N-4): git starts only
+    /// with exactly the held folder's plain path, and only once every held place is walked again
+    /// from the drive down and proved the same; those walks stay open until git exits. None for
+    /// the window.
+    pub held: Option<std::sync::Arc<Holds>>,
+    /// Added to a fetch's environment only, each replacing any variable of its name: the command
+    /// line's net (`fetch::net`, REPOS3-N-5). Empty for the window.
+    pub fetch_env: Vec<(OsString, OsString)>,
 }
+
+/// What the command line holds for one repo's git calls.
+#[derive(Debug)]
+pub struct Holds {
+    /// The folder git runs in (`-C`, exactly its plain path).
+    pub repo: crate::walk::Held,
+    /// Its git folders (a separate one, a worktree's common folder) and, for a fetch, its local
+    /// path remotes: proved again with it before every call.
+    pub also: Vec<crate::walk::Held>,
+}
+
+impl Holds {
+    /// Every held place walked again from the drive down for a git call in `repo` (REPOS3-N-4):
+    /// the new walks, each holding its last folder open (shared for reading, writing and deleting)
+    /// for as long as the caller keeps them; None when `repo` is not the held folder or any place
+    /// is no longer the one held.
+    pub fn prove(&self, repo: &Path) -> Option<Kept> {
+        if crate::walk::units(repo) != crate::walk::units(self.repo.path()) {
+            return None;
+        }
+        let walks: Vec<crate::cli_guard::Walked> = std::iter::once(&self.repo).chain(&self.also).map(crate::walk::Held::reprove).collect::<Option<_>>()?;
+        // A folder's own handle (shared for deleting) does not stop that folder being renamed,
+        // only the folders above it (measured); a handle on a file INSIDE it does. So each held
+        // folder also gets one file inside it opened as itself through the held handle and kept:
+        // a `.git` file, else `config` (a git folder's, or a bare repo's), else `commondir` (a
+        // worktree's git folder): files no read or fetch rewrites. A working tree's own git folder
+        // is held itself (`also`), so the working tree cannot be renamed either.
+        // Each anchor is opened again from its own handle shared for reading and writing only
+        // (`no_delete_share`), so it cannot be renamed or moved out of its folder while kept.
+        let anchors = walks.iter().filter_map(|w| w.folder()).filter_map(|f| [".git", "config", "commondir"].iter().find_map(|n| crate::cli_guard::open_at(f, std::ffi::OsStr::new(n)).ok())).map(no_delete_share).collect();
+        Some(Kept { _walks: walks, _anchors: anchors })
+    }
+}
+
+/// `file` opened again from its own handle (never by name), to read, shared for reading and
+/// writing but NOT for deleting (REPOS3-N-4): while it is open nobody can delete, rename or move
+/// it, so it stays inside the folder it anchors. Measured: a fetch from a local path remote still
+/// succeeds with the git folder's `config` held so (a fetch does not rewrite `config`). When
+/// another process holds it for deleting right now, the shared handle is kept instead.
+fn no_delete_share(file: std::fs::File) -> std::fs::File {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    use windows_sys::Win32::Foundation::{GENERIC_READ, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE, ReOpenFile};
+    // SAFETY: an open handle owned by `file`; the new handle is owned by the File made from it.
+    let h = unsafe { ReOpenFile(file.as_raw_handle() as _, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0) };
+    if h == INVALID_HANDLE_VALUE {
+        return file;
+    }
+    // SAFETY: a handle just opened, owned by nothing else.
+    unsafe { std::fs::File::from_raw_handle(h as _) }
+}
+
+/// What a git call keeps open while git runs (`Holds::prove`, REPOS3-N-4): the new walk of each
+/// held place (its last folder's handle) and a file inside each where there is one. Dropped when
+/// the call returns.
+pub struct Kept {
+    _walks: Vec<crate::cli_guard::Walked>,
+    _anchors: Vec<std::fs::File>,
+}
+
+/// Why a git call of the command line was not started: the repo's folder (or one of its git
+/// folders, or a local remote) is no longer the one held and looked at, or git was asked about
+/// another folder.
+pub const NOT_HELD: &str = "not started: the repo's folder is no longer the one looked at";
 
 impl Ctx {
     pub fn new(git: Git, local_data: &Path) -> Ctx {
         let mut r = [0u8; 8];
         crate::host::random_bytes(&mut r);
         let hooks = local_data.join(format!("no-hooks-{}", r.iter().map(|b| format!("{b:02x}")).collect::<String>()));
-        Ctx { git, hooks, cwd: run::neutral_cwd(), home: std::env::var_os("USERPROFILE").map(PathBuf::from), extra_env: Vec::new(), timeout: run::READ_TIMEOUT, reach: crate::walk::Reach::Ask }
+        Ctx { git, hooks, cwd: run::neutral_cwd(), home: std::env::var_os("USERPROFILE").map(PathBuf::from), extra_env: Vec::new(), timeout: run::READ_TIMEOUT, reach: crate::walk::Reach::Ask, held: None, fetch_env: Vec::new() }
     }
 
     fn env(&self, repo: &Path, fetch: bool) -> Vec<(OsString, OsString)> {
@@ -204,7 +289,7 @@ impl Ctx {
             e.retain(|(n, _)| !n.eq_ignore_ascii_case("GIT_NO_LAZY_FETCH"));
             e.push(("GIT_NO_LAZY_FETCH".into(), "1".into()));
         }
-        for (k, v) in &self.extra_env {
+        for (k, v) in self.extra_env.iter().chain(if fetch { self.fetch_env.iter() } else { [].iter() }) {
             // Each name once (Windows looks names up ignoring case): the last one given wins.
             e.retain(|(n, _)| !n.eq_ignore_ascii_case(k));
             e.push((k.clone(), v.clone()));
@@ -223,6 +308,22 @@ impl Ctx {
 
     /// One git call in `repo`, as it ended, its stdout kept up to `out_cap`.
     pub fn output(&self, repo: &Path, overrides: &[String], command: &[&str], timeout: Duration, fetch: bool, out_cap: usize) -> run::Output {
+        // The command line (A-Repos-1): only in the folder held for this repo, every held place
+        // walked again right before git starts (git takes plain paths only, and this one was
+        // proved to name it). REPOS3-N-4, DECISIONS "A handle held across git's run": the new
+        // walks' folder handles, and a file inside each held folder where there is one, stay open
+        // until git has exited (`_kept` drops at the end of this call), so no folder above a held
+        // place (nor the place itself, past its kept file) can be renamed or swapped for a link
+        // between the proof and git's own opens. The one place in the family where a reader
+        // holds a handle on the person's folders across an operation; shared every way, and git's
+        // own current folder in the repo blocks the same renames anyway.
+        let _kept = match &self.held {
+            Some(h) => match h.prove(repo) {
+                Some(walks) => Some(walks),
+                None => return run::Output { ended: Ended::NotStarted(NOT_HELD.into()), stdout: Vec::new(), stderr: Vec::new() },
+            },
+            None => None,
+        };
         let args = self.args(repo, overrides, command, fetch);
         let env = self.env(repo, fetch);
         run::run(&run::Spec { exe: &self.git.exe, args: &args, env: &env, cwd: &self.cwd, timeout, out_cap, err_cap: run::ERR_CAP })
@@ -341,17 +442,39 @@ pub fn check_config_in(found: &Found, home: Option<&Path>, reach: crate::walk::R
             fetch_settings.push(name.to_string());
         }
     };
+    let mut local_remotes: Vec<PathBuf> = Vec::new();
     for url in l.remote_urls() {
-        if let gitconfig::UrlForm::Local(p) = gitconfig::url_form(&url) {
+        if here {
+            // The command line: only a spelling git opens exactly as written (REPOS3-N-1), and a
+            // repo there that passes the same look; anything else is never fetched.
+            match gitconfig::here_local(&url) {
+                gitconfig::HereLocal::NotLocal => {}
+                gitconfig::HereLocal::Path(p) if local_remote_ok(&p, home) => {
+                    if !local_remotes.contains(&p) {
+                        local_remotes.push(p);
+                    }
+                }
+                gitconfig::HereLocal::Path(_) | gitconfig::HereLocal::Refused => add("remote.<name>.url"),
+            }
+        } else if let gitconfig::UrlForm::Local(p) = gitconfig::url_form(&url) {
             let target = crate::discover::lexical(&found.path.join(&p));
-            let ok = if here { local_remote_ok(&target, home) } else { crate::walk::here_through_junctions(&target) };
-            if !ok {
+            if !crate::walk::here_through_junctions(&target) {
                 add("remote.<name>.url");
             }
         }
     }
     if here && l.plain_urls() {
         add("remote.<name>.url");
+    }
+    // The command line's net (REPOS3-N-5): the one transport each fetch URL was judged to need.
+    let mut protocols: Vec<&'static str> = Vec::new();
+    let (fetch_urls, push_urls) = if here { (l.fetch_urls(), l.push_urls()) } else { (Vec::new(), Vec::new()) };
+    for (_, url) in &fetch_urls {
+        match gitconfig::here_protocol(url) {
+            Some(p) if !protocols.contains(&p) => protocols.push(p),
+            Some(_) => {}
+            None => add("remote.<name>.url"),
+        }
     }
     if legacy_remote_files(found) {
         add("remotes/ or branches/ files");
@@ -369,7 +492,7 @@ pub fn check_config_in(found: &Found, home: Option<&Path>, reach: crate::walk::R
             inside = look.inside;
         }
     }
-    ConfigCheck { filters: l.filters(), fetch_commands: l.fetch_commands(), fetch_settings, problem: l.problem.clone(), off, promisor: l.promisor(), refused: None, capped, inside }
+    ConfigCheck { filters: l.filters(), fetch_commands: l.fetch_commands(), fetch_settings, problem: l.problem.clone(), off, promisor: l.promisor(), refused: None, capped, inside, local_remotes, fetch_urls, push_urls, protocols }
 }
 
 /// The first key of the repo's own config (no include was followed: `Here` refuses them) that is
@@ -402,6 +525,12 @@ fn legacy_remote_files(found: &Found) -> bool {
 /// (`walk::place`), a repo its walk finds right there, whose own files pass the same look.
 fn local_remote_ok(target: &Path, home: Option<&Path>) -> bool {
     if crate::walk::place(target) != crate::walk::Place::Here {
+        return false;
+    }
+    // git runs its upload-pack in the URL's plain path: it must name exactly the folder looked at
+    // (no part ending in a dot or a space, no link at any step: A-Repos-1).
+    // A bundle (a file) or anything else that is not a folder is refused.
+    if !crate::walk::hold(target, false).is_ok_and(|h| h.is_folder()) {
         return false;
     }
     let w = crate::walk::walk_in(&[target.to_path_buf()], crate::walk::Reach::Here, 0, &std::sync::atomic::AtomicBool::new(false), &|_| {});
@@ -560,7 +689,26 @@ impl<'a> Scope<'a> {
         if self.listed > sweep_cap() {
             return Err((crate::discover::Off::TooBig, self.rel(d)));
         }
-        Ok(crate::walk::list(&crate::walk::long(&crate::walk::units(d)), &crate::walk::Mode::new(0)).items)
+        self.listed_items(d)
+    }
+    /// One folder of the look, listed by its verbatim path: its entries, or a refusal. A listing
+    /// error other than not found is `Unlisted` (A-Repos-2: a folder git can pass through but the
+    /// look cannot list holds what nobody looked at, never "nothing found"), and an entry whose
+    /// name is not one plain name is `OddName` (A-Repos-1: git would open another one by its
+    /// plain name, a trailing dot or space dropped). Not found (never there, or gone): nothing.
+    fn listed_items(&self, d: &Path) -> Result<Vec<crate::walk::Item>, Refused> {
+        use crate::discover::Off;
+        let l = crate::walk::list(&crate::walk::long(&crate::walk::units(d)), &crate::walk::Mode::new(0));
+        if let Some(e) = l.error
+            && !(matches!(e, 2 | 3) && l.items.is_empty())
+        {
+            let at = self.rel(d);
+            return Err((Off::Unlisted, crate::text::clean_max(&format!("{}: {}", if at.is_empty() { "." } else { &at }, crate::walk::error_text(e)), 200)));
+        }
+        if let Some(odd) = l.items.iter().find(|i| crate::walk::odd_name(&i.name)) {
+            return Err((Off::OddName, crate::text::clean_max(&self.rel(&d.join(crate::host::path_from_wide(&odd.name))), 200)));
+        }
+        Ok(l.items)
     }
     fn rel(&self, p: &Path) -> String {
         p.strip_prefix(&self.found.path).map(|r| r.to_string_lossy().into_owned()).unwrap_or_else(|_| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
@@ -607,7 +755,11 @@ fn sweep_git_folder(dir: &Path, s: &mut Sweep, scope: &mut Scope) -> Option<Refu
         if !s.one() {
             return refuse(Off::TooBig, &scope.rel(dir));
         }
-        for i in crate::walk::list(&crate::walk::long(&crate::walk::units(&d)), &crate::walk::Mode::new(0)).items {
+        let items = match scope.listed_items(&d) {
+            Ok(i) => i,
+            Err(x) => return Some(x),
+        };
+        for i in items {
             let at = d.join(crate::host::path_from_wide(&i.name));
             if i.link() {
                 return refuse(Off::Link, &scope.rel(&at));
@@ -677,12 +829,15 @@ fn sweep_tree(s: &mut Sweep, scope: &mut Scope) -> Result<bool, Refused> {
     use crate::discover::Off;
     let root = scope.found.path.clone();
     let mut queue = std::collections::VecDeque::from([root.clone()]);
+    // The junction targets outside the tree already queued, by identity (the tree itself first):
+    // loops and repeated targets are swept once.
+    let mut targets: std::collections::HashSet<(u64, u128)> = crate::walk::identity(&root).into_iter().collect();
     while let Some(d) = queue.pop_front() {
         if !s.one() {
             return Ok(true);
         }
         let top = d == root;
-        for i in crate::walk::list(&crate::walk::long(&crate::walk::units(&d)), &crate::walk::Mode::new(0)).items {
+        for i in scope.listed_items(&d)? {
             let at = d.join(crate::host::path_from_wide(&i.name));
             let dot = i.is(".git");
             // The repo's own `.git`: its git folders are swept first.
@@ -693,6 +848,31 @@ fn sweep_tree(s: &mut Sweep, scope: &mut Scope) -> Result<bool, Refused> {
             if i.link() {
                 if special {
                     return Err((Off::Link, scope.rel(&at)));
+                }
+                // REPOS3-N-2: Git for Windows' status goes into a junction (measured: an untracked
+                // file listed from inside one, and a `.git` file there parsed), so its target is
+                // judged by the guard (this PC only, every step as itself) and swept with the same
+                // checks and caps as the tree. A target inside the tree is swept in place already
+                // (no link on its way: `walk::hold` proved it); one that cannot be held refuses the
+                // repo (`link`). Symbolic links (file or folder) stay passed over: git takes them
+                // as links and does not go through them (its documented behaviour; this account
+                // cannot make one to measure).
+                if i.tag == crate::walk::TAG_JUNCTION {
+                    if !s.one() {
+                        return Ok(true);
+                    }
+                    let target = match crate::walk::hold(&at, true) {
+                        Ok(h) if h.is_folder() => h.path().to_path_buf(),
+                        _ => return Err((Off::Link, scope.rel(&at))),
+                    };
+                    if under(&target, &root) {
+                        continue;
+                    }
+                    match crate::walk::identity(&target) {
+                        Some(id) if !targets.insert(id) => {}
+                        Some(_) => queue.push_back(target),
+                        None => return Err((Off::Link, scope.rel(&at))),
+                    }
                 }
                 continue;
             }
@@ -914,6 +1094,40 @@ pub fn filter_switches(ctx: &Ctx, repo: &Path, config: &ConfigCheck) -> Res<Vec<
     gitconfig::filter_overrides(&names).ok_or_else(|| Failure::new("a git config names a filter that cannot be switched off (its name holds =): not read"))
 }
 
+/// The command line's hold on a repo before any look or git call (A-Repos-1): its folder and its
+/// git folders each held by the guard's walk (`walk::hold`: a junction onto this PC judged by its
+/// target, nothing else followed, no name ending in a dot or a space, the plain path proved to name
+/// the walked place). The repo comes back named by those walked paths, so every look, every config
+/// file read (`gitconfig::read_capped_in`, through the guard's walk too) and every git call is on
+/// the same place, and the context carries the hold (`Ctx::held`): git starts only there, walked
+/// again first, with its git folders and the `remotes` given (a fetch's local path remotes, each
+/// held with no link at any step: `ConfigCheck::local_remotes`), all proved again before every
+/// call and kept held while git runs (`Holds::prove`, REPOS3-N-4). Err: why, and the place it was
+/// about (a git folder as a path under the repo; empty for the repo's own folder; `remote` for a
+/// local remote).
+pub fn hold_found(ctx: &Ctx, found: &Found, remotes: &[PathBuf]) -> Result<(Ctx, Found), Refused> {
+    let under = |p: &Path| p.strip_prefix(&found.path).map(|r| r.to_string_lossy().into_owned()).unwrap_or_else(|_| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    let repo = crate::walk::hold(&found.path, true).map_err(|(off, _)| (off, String::new()))?;
+    let mut also: Vec<crate::walk::Held> = Vec::new();
+    let mut git = |g: &Option<PathBuf>| -> Result<Option<PathBuf>, Refused> {
+        let Some(g) = g.as_deref() else { return Ok(None) };
+        let h = crate::walk::hold(g, true).map_err(|(off, _)| (off, crate::text::clean_max(&under(g), 200)))?;
+        let p = h.path().to_path_buf();
+        if !also.iter().any(|a| a.path() == p) {
+            also.push(h);
+        }
+        Ok(Some(p))
+    };
+    let mut f = found.clone();
+    f.gitdir = git(&found.gitdir)?;
+    f.common = git(&found.common)?;
+    for r in remotes {
+        also.push(crate::walk::hold(r, false).map_err(|(off, _)| (off, "remote".to_string()))?);
+    }
+    f.path = repo.path().to_path_buf();
+    Ok((Ctx { held: Some(std::sync::Arc::new(Holds { repo, also })), ..ctx.clone() }, f))
+}
+
 /// Read one repo, as found by the walk.
 pub fn read(ctx: &Ctx, found: &Found) -> Info {
     if !found.kind.readable() {
@@ -933,6 +1147,23 @@ pub fn read(ctx: &Ctx, found: &Found) -> Info {
         i.gone = true;
         return i;
     }
+    // The command line: the repo held where git will run, and named by the walked paths from here
+    // on (A-Repos-1); a repo that cannot be held is not opened.
+    let held;
+    let (ctx, found) = if ctx.reach == crate::walk::Reach::Here {
+        match hold_found(ctx, found, &[]) {
+            Ok(h) => {
+                held = h;
+                (&held.0, &held.1)
+            }
+            Err(off) => {
+                let words = off.0.words();
+                return Info { config: ConfigCheck { off: Some(off), ..ConfigCheck::default() }, ..Info::failed(Failure::new(words)) };
+            }
+        }
+    } else {
+        (ctx, found)
+    };
     let config = check_config_in(found, ctx.home.as_deref(), ctx.reach);
     // The command line's reach: a repo whose files lead elsewhere is not looked at any further,
     // by VibeRepos or by git (nothing in its git folder is read).

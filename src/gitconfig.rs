@@ -305,76 +305,58 @@ pub fn read_capped(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
     })
 }
 
-/// The file itself opened, never what it links to: a symbolic link or junction at `path` (a name
-/// surrogate) is `Off::Link`, anything but a file on a disk `Off::Device`. Opened to read from
-/// that same handle (`ReOpenFile`), so a link swapped in afterwards is never followed.
-fn open_no_link(path: &Path) -> Result<Option<std::fs::File>, Unread> {
-    use std::os::windows::io::FromRawHandle;
-    use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, GetLastError, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK, GetFileInformationByHandleEx, GetFileType, OPEN_EXISTING, ReOpenFile,
-    };
+/// The command line's read of a file in a repo's folders (A-Repos-1): its folder walked from the
+/// drive down by the guard (`walk::hold`'s first walk: the path rule with no server, each step
+/// opened as itself, a junction onto this PC judged by its target, nothing else followed, no name
+/// ending in a dot or a space), and the file opened through that held folder
+/// (`cli_guard::read_capped_at`: never a link, never a placeholder, shared every way, the handle
+/// let go before this returns). So the bytes judged are the ones at the walked place, the place
+/// git is run in (`read::read` holds it with `walk::hold`). Ok(None): not there.
+fn read_walked(path: &Path, max: u64) -> Result<Option<Vec<u8>>, Unread> {
+    use crate::cli_guard::{self as guard, ReadRefusal, Refusal, WalkRefusal as W, WalkRules};
+    use crate::discover::Off;
     let shown = || crate::text::shown_path(path);
-    let mut p = crate::walk::long(&crate::walk::units(path));
-    p.push(0);
-    let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-    // SAFETY: a NUL-terminated path; attributes only, the link itself; closed below.
-    let h = unsafe { CreateFileW(p.as_ptr(), FILE_READ_ATTRIBUTES, share, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, std::ptr::null_mut()) };
-    if h == INVALID_HANDLE_VALUE {
-        // SAFETY: right after the failing call.
-        return match unsafe { GetLastError() } {
-            2 | 3 => Ok(None),
-            e => Err(Unread::Failed(format!("{}: {}", shown(), crate::walk::error_text(e)))),
-        };
+    let c = guard::check_path(path, Path::new(""), &crate::walk::NoServers).map_err(|r| match r {
+        Refusal::UnknownServer | Refusal::ServerForm | Refusal::VerbatimShare => Unread::Off(Off::OffMachine, format!("{} may be on another machine", shown())),
+        Refusal::Device => Unread::Off(Off::Device, format!("{} is a device path", shown())),
+        r => Unread::Failed(format!("{}: {}", shown(), r.word())),
+    })?;
+    let (Some(folder), Some(name)) = (c.parent(), path.file_name()) else { return Err(Unread::Failed(format!("{} is no file's path", shown()))) };
+    let w = match guard::walk(&folder, WalkRules { junctions: true, ..WalkRules::default() }) {
+        Ok(w) => w,
+        // Not there (or a file on the way, as Windows' "path not found"): nothing to read.
+        Err(W::Missing { .. } | W::NotAFolder) => return Ok(None),
+        Err(W::Network) => return Err(Unread::Off(Off::OffMachine, format!("{} may be on another machine", shown()))),
+        Err(W::Device) => return Err(Unread::Off(Off::Device, format!("{} is not on a disk of this PC", shown()))),
+        Err(W::OddName) => return Err(Unread::Off(Off::OddName, format!("{} has a name git would read as another", shown()))),
+        Err(W::Link | W::TooDeep) => return Err(Unread::Off(Off::Link, format!("{} is reached through a link", shown()))),
+        Err(r) => return Err(Unread::Failed(format!("{}: {}", shown(), r.os_error().map_or_else(|| r.word().to_string(), crate::walk::error_text)))),
+    };
+    let Some(held) = w.folder() else { return Err(Unread::Failed(format!("{}: its folder is not held", shown()))) };
+    match guard::read_capped_at(held, name, max) {
+        Ok(b) => Ok(Some(b)),
+        Err(ReadRefusal::Missing) => Ok(None),
+        Err(ReadRefusal::Link) => Err(Unread::Off(Off::Link, format!("{} is a link", shown()))),
+        Err(ReadRefusal::Device) => Err(Unread::Off(Off::Device, format!("{} is not a file on a disk", shown()))),
+        Err(ReadRefusal::Elsewhere) => Err(Unread::Off(Off::OffMachine, format!("{} leads elsewhere", shown()))),
+        Err(ReadRefusal::NotAFile) => Err(Unread::Failed(format!("{} is not a file (a folder, or online-only)", shown()))),
+        Err(ReadRefusal::TooBig) => Err(Unread::Failed(format!("{} is larger than {} KiB", shown(), max / 1024))),
+        Err(ReadRefusal::Io(e)) => Err(Unread::Failed(format!("{}: {}", shown(), crate::walk::error_words(&e)))),
     }
-    struct Own(windows_sys::Win32::Foundation::HANDLE);
-    impl Drop for Own {
-        fn drop(&mut self) {
-            // SAFETY: a handle opened here, closed once.
-            unsafe { CloseHandle(self.0) };
-        }
-    }
-    let itself = Own(h);
-    // SAFETY: the open handle, asked its type only.
-    if unsafe { GetFileType(itself.0) } != FILE_TYPE_DISK {
-        return Err(Unread::Off(crate::discover::Off::Device, format!("{} is not a file on a disk", shown())));
-    }
-    // SAFETY: zeroed is valid for the struct; the open handle and its size (9: FileAttributeTagInfo).
-    let mut t: FILE_ATTRIBUTE_TAG_INFO = unsafe { std::mem::zeroed() };
-    let ok = unsafe { GetFileInformationByHandleEx(itself.0, 9, (&mut t as *mut FILE_ATTRIBUTE_TAG_INFO).cast(), size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32) } != 0;
-    if !ok {
-        return Err(Unread::Failed(format!("{}: {}", shown(), crate::walk::error_words(&std::io::Error::last_os_error()))));
-    }
-    if t.FileAttributes & crate::walk::ATTR_REPARSE != 0 && crate::walk::name_surrogate(t.ReparseTag) {
-        return Err(Unread::Off(crate::discover::Off::Link, format!("{} is a link", shown())));
-    }
-    if t.FileAttributes & crate::walk::ATTR_DIRECTORY != 0 {
-        return Err(Unread::Failed(format!("{} is a folder", shown())));
-    }
-    // SAFETY: the handle held above; the new one is owned by the File made from it.
-    let r = unsafe { ReOpenFile(itself.0, GENERIC_READ, share, 0) };
-    if r == INVALID_HANDLE_VALUE {
-        return Err(Unread::Failed(format!("{}: {}", shown(), crate::walk::error_words(&std::io::Error::last_os_error()))));
-    }
-    // SAFETY: a handle just opened, owned by nothing else.
-    Ok(Some(unsafe { std::fs::File::from_raw_handle(r as _) }))
 }
 
-/// `read_capped` with a reach: `Here` opens the file itself, never through a link at its name
-/// (`open_no_link`); `Ask` opens it as the window always has.
+/// `read_capped` with a reach: `Here` reads the file through the guard's walk of its folder
+/// (`read_walked`: nothing followed but a junction judged onto this PC, the file never through a
+/// link); `Ask` opens it as the window always has.
 pub fn read_capped_in(path: &Path, max: u64, reach: crate::walk::Reach) -> Result<Option<Vec<u8>>, Unread> {
     use std::io::Read;
-    let f = if reach == crate::walk::Reach::Here {
-        match open_no_link(path)? {
-            Some(f) => f,
-            None => return Ok(None),
-        }
-    } else {
-        match std::fs::File::open(path) {
-            Ok(f) => f,
-            Err(e) if matches!(e.raw_os_error(), Some(2 | 3)) => return Ok(None),
-            Err(e) => return Err(Unread::Failed(format!("{}: {}", crate::text::shown_path(path), crate::walk::error_words(&e)))),
-        }
+    if reach == crate::walk::Reach::Here {
+        return read_walked(path, max);
+    }
+    let f = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if matches!(e.raw_os_error(), Some(2 | 3)) => return Ok(None),
+        Err(e) => return Err(Unread::Failed(format!("{}: {}", crate::text::shown_path(path), crate::walk::error_words(&e)))),
     };
     let fail = |e: std::io::Error| Unread::Failed(format!("{}: {}", crate::text::shown_path(path), crate::walk::error_words(&e)));
     let mut buf = Vec::new();
@@ -630,6 +612,29 @@ impl Loaded {
         out
     }
 
+    /// Each remote's `url` values (the ones a fetch uses: no `pushurl`), by remote name, in the
+    /// order written; at most 64 in all.
+    pub fn fetch_urls(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for e in &self.entries {
+            if e.section == "remote"
+                && e.key == "url"
+                && let (Some(name), Some(v)) = (&e.sub, &e.value)
+            {
+                out.push((name.clone(), v.clone()));
+                if out.len() >= 64 {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    /// Each remote's `pushurl` values, by remote name, in the order written; at most 64 in all.
+    pub fn push_urls(&self) -> Vec<(String, String)> {
+        self.entries.iter().filter(|e| e.section == "remote" && e.key == "pushurl").filter_map(|e| Some((e.sub.clone()?, e.value.clone()?))).take(64).collect()
+    }
+
     /// The paths the config names that git itself opens on a read (`core.worktree`,
     /// `core.excludesFile`, `core.attributesFile`), each with its key: the command line opens
     /// no repo whose config names one off this machine.
@@ -813,6 +818,90 @@ pub fn url_form(raw: &str) -> UrlForm {
         }
         _ => UrlForm::Refused,
     }
+}
+
+/// What the command line makes of a remote URL that names a place on this PC (REPOS3-N-1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HereLocal {
+    /// Not a local spelling: https, ssh, plain http, git:// (judged by `url_form`).
+    NotLocal,
+    /// A spelling git opens exactly as written, as the absolute path it opens (`X:\a\b`).
+    Path(PathBuf),
+    /// Any other spelling of a local or share place: refused, never fetched.
+    Refused,
+}
+
+/// The command line's local-remote rule (REPOS3-N-1, default deny): of the spellings git takes for
+/// a repository on this PC, only those whose text git opens exactly as written, so the folder
+/// judged is the folder git fetches from. Measured with git 2.53:
+/// - accepted: an absolute drive path (`X:\a\b`, `X:/a/b`, mixed) and `file:///X:/a/b`, each part a
+///   plain name (`walk::odd_name`: no `.`/`..`, no trailing dot or space), no empty part, no
+///   trailing separator, no `%` (git URL-decodes a `file://` URL: `%74` is `t`; a plain path keeps
+///   it, refused all the same), no last part `.git` (git's upload-pack tries `<p>\.git`, `<p>`,
+///   `<p>.git\.git`, `<p>.git`: the caller requires a repo AT `<p>`, which wins first);
+/// - refused: `file://X:/...` and `file://host/...` (`localhost` too: a share), a share or verbatim
+///   path (`\\...`, `//...`), `FILE:///...` in any other case than lower (a remote helper to git), a part
+///   that is a device name (`CON`, `nul.x`, `COM1`, `CONIN$`: `reserved_name`), an MSYS path (`/c/x`: git takes it as `C:\x`), a relative path (git
+///   takes it from its current folder), `~`, a drive-relative `X:x`, `..`/`.` parts and a trailing
+///   `/` or `/.git` (git takes them), a trailing dot or space (git takes `X:/a/b.` for an ssh host
+///   `X`), a `%` escape, a bundle (a file: the caller's hold needs a folder), and anything else.
+pub fn here_local(raw: &str) -> HereLocal {
+    // A value with spaces around it was quoted (the parser trims the rest): refused, never trimmed.
+    let s = raw;
+    if s.trim() != s {
+        return HereLocal::Refused;
+    }
+    match url_form(s) {
+        UrlForm::Network | UrlForm::Plain => return HereLocal::NotLocal,
+        // A space or a control character, a helper, a share: refused as before.
+        UrlForm::Refused => return HereLocal::Refused,
+        UrlForm::Local(_) => {}
+    }
+    // Only the exact lower-case scheme (REPOS3-N-7): git takes `FILE://...` as the remote helper
+    // `FILE` (`git-remote-FILE`).
+    let path = match s.strip_prefix("file:///") {
+        Some(rest) => rest,
+        None if s.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("file:")) => return HereLocal::Refused,
+        None => s,
+    };
+    let b = path.as_bytes();
+    let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/');
+    if !drive || path.contains('%') {
+        return HereLocal::Refused;
+    }
+    let parts: Vec<&str> = path[3..].split(['\\', '/']).collect();
+    let plain = |p: &str| !p.is_empty() && !crate::walk::odd_name(&p.encode_utf16().collect::<Vec<u16>>()) && !reserved_name(p);
+    if parts.iter().any(|p| !plain(p)) || parts.last().is_some_and(|p| p.eq_ignore_ascii_case(".git")) {
+        return HereLocal::Refused;
+    }
+    HereLocal::Path(PathBuf::from(format!("{}:\\{}", &path[..1], parts.join("\\"))))
+}
+
+/// The one transport git may use for a remote URL the command line took (REPOS3-N-5, the net):
+/// `file` for a local path it took (`here_local`), `https` or `ssh` for a network URL
+/// (`UrlForm::Network`); None for anything the command line never fetches. Handed to git as
+/// `GIT_ALLOW_PROTOCOL`, so a text git reads otherwise cannot switch transports.
+pub fn here_protocol(raw: &str) -> Option<&'static str> {
+    match here_local(raw) {
+        HereLocal::Path(_) => Some("file"),
+        HereLocal::Refused => None,
+        HereLocal::NotLocal => match (url_form(raw), crate::remote::parse(raw.trim()).kind) {
+            (UrlForm::Network, crate::remote::Kind::Https) => Some("https"),
+            (UrlForm::Network, crate::remote::Kind::Ssh | crate::remote::Kind::Scp) => Some("ssh"),
+            _ => None,
+        },
+    }
+}
+
+/// A path part Windows reads as a device (REPOS3-N-5): `CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`,
+/// `LPT0`-`LPT9` (and `COM¹²³`/`LPT¹²³`), `CONIN$`, `CONOUT$`, in any case, alone or with an
+/// extension, with any spaces before the extension (`nul .txt`). Git for Windows'
+/// `is_valid_win32_path` rejects such a part, and then takes a drive path for an ssh host (the
+/// drive letter), so a remote holding one is refused.
+pub fn reserved_name(part: &str) -> bool {
+    let base = part.split('.').next().unwrap_or("").trim_end_matches(' ').to_lowercase();
+    let numbered = |p: &str| base.strip_prefix(p).is_some_and(|n| n.len() <= 2 && (n.chars().count() == 1) && n.chars().all(|c| c.is_ascii_digit() || matches!(c, '\u{00B9}' | '\u{00B2}' | '\u{00B3}')));
+    matches!(base.as_str(), "con" | "prn" | "aux" | "nul" | "conin$" | "conout$") || numbered("com") || numbered("lpt")
 }
 
 /// A fetch refspec that writes only remote-tracking refs: `[+]src[:dst]` whose `dst` is empty or

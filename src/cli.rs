@@ -19,7 +19,7 @@
 //! a code. Nothing ever asks a person: a fetch that would need a sign-in or a host key answers
 //! `needs_window` for that repo.
 //!
-//! The one program this command line starts is git, through the engine only (`gitexe::find`,
+//! The one program this command line starts is git, through the engine only (`gitexe::find_in`,
 //! `read::read`, `fetch::fetch`; never a git.exe a caller names, never one from a scanned folder or
 //! the current folder): pinned in tests/pe.rs and named in `help`.
 //!
@@ -98,11 +98,11 @@ macro_rules! obj {
 
 const KIND_VALUES: &[&str] = &["repo", "worktree", "submodule", "separate", "bare", "broken", "not_checked", "not_opened"];
 const STATE_VALUES: &[&str] = &["clean", "own_work", "attention", "error", "not_read"];
-const ERROR_VALUES: &[&str] = &["config_key", "config_include", "alternates", "git_file", "link", "off_machine", "device", "elsewhere", "sweep_cap", "needs_newer_git", "promisor_program", "broken", "not_checked", "no_git", "gone", "config_unchecked", "dubious", "timed_out", "read_failed", "deadline", "stopped"];
+const ERROR_VALUES: &[&str] = &["config_key", "config_include", "alternates", "git_file", "link", "off_machine", "device", "elsewhere", "odd_name", "sweep_cap", "needs_newer_git", "promisor_program", "broken", "not_checked", "no_git", "gone", "config_unchecked", "dubious", "timed_out", "read_failed", "deadline", "stopped"];
 const OPERATION_VALUES: &[&str] = &["rebasing", "am", "merging", "cherry_picking", "reverting", "bisecting"];
 const RESULT_VALUES: &[&str] = &["fetched", "failed", "skipped", "not_started"];
 const WHY_VALUES: &[&str] = &[
-    "no_git", "dubious", "config_unchecked", "fetch_command", "network_settings", "filter", "no_remote", "config_key", "config_include", "alternates", "git_file", "link", "off_machine", "device", "elsewhere", "sweep_cap", "needs_newer_git", "promisor_program", "broken", "not_checked", "gone", "read_failed", "config_changed", "needs_window", "locked", "unreachable", "repo_not_found", "timed_out", "failed", "deadline", "stopped",
+    "no_git", "dubious", "config_unchecked", "fetch_command", "network_settings", "filter", "no_remote", "config_key", "config_include", "alternates", "git_file", "link", "off_machine", "device", "elsewhere", "odd_name", "sweep_cap", "needs_newer_git", "promisor_program", "broken", "not_checked", "gone", "read_failed", "config_changed", "rewritten_by_settings", "needs_window", "locked", "unreachable", "repo_not_found", "timed_out", "failed", "deadline", "stopped",
 ];
 const ROOT_STATE_VALUES: &[&str] = &["ok", "not_found", "not_a_folder", "unknown_folder", "link_elsewhere", "not_a_path", "relative", "device", "verbatim_share", "server_form", "unknown_server", "stream", "unreadable"];
 const SETTING_VALUES: &[&str] = &[
@@ -126,7 +126,7 @@ const SCAN: Cmd = Cmd {
     ],
     examples: &["scan", "scan --only unpushed", "scan --root D:\\Work --only dirty --limit 50", "scan --only attention --sort last-commit --out repos.json"],
     result: concat!(
-        "summary (counts only, and how the scan ended), git { path, version } (null when git was not found: git_problem says why, of missing, too_old, broken), roots [ { path, given (true for a --root), state (of root_state_values), detail } ], walked { folders, links_not_followed, online_not_opened, unreadable, ms }, counts { repos, clean, dirty, unpushed, behind, no_remote, attention, errors, not_read } (every repo found, before --only and --name), repos [ ",
+        "summary (counts only, and how the scan ended), git { path, version } (null when git was not found: git_problem says why, of missing, too_old, broken, refused), git_refused { path, why } (the git.exe it would have used and did not start: on another machine (off_machine), reached through a link (link), named oddly (odd_name), a device (device) or not walkable (not_checked); else null), git_passed_over [ { path, why } ] (git.exe candidates looked at and never started: a file on the way (not_a_folder), a folder (not_a_file), off this machine (off_machine), a folder that cannot be looked at (unknown_folder); folders without a git.exe are not listed; at most 64), git_passed_over_total, roots [ { path, given (true for a --root), state (of root_state_values), detail } ], walked { folders, links_not_followed, online_not_opened, odd_names (folders not looked in because their name ends in a dot or a space, which git would read as another folder; the summary says so when there are any), unreadable, ms }, counts { repos, clean, dirty, unpushed, behind, no_remote, attention, errors, not_read } (every repo found, before --only and --name), repos [ ",
         "{ path (without --private the account's folder masked, C:\\Users\\•••\\..., unless it is under a --root you gave), lossy (the path was not valid Unicode), name (the folder's name, cleaned, at most 200 characters), root (its index in roots), kind (of kind_values), of (a worktree's main repo or a submodule's parent, as path; else null), nested_in (another repo whose working tree holds it; else null), state (of state_values: clean, own_work = changes, not pushed or behind, attention = an operation half done, conflicts or its upstream gone, error, not_read), error (of error_values; null when it was read), git_says (git's first line for read_failed and timed_out, a URL's user part and query removed, at most 200 characters; else null), branch (null when detached or unknown), detached, unborn (no commit yet), commit (the full hash of HEAD; null when unknown), changes { staged, unstaged, untracked, conflicts } (counts; null for a bare repo or when unknown; untracked null with changes.untracked_why sweep_cap (inside changes) when the working tree was too big to look through first, 100 000 folders or 20 seconds: then it is read without untracked files), operation (of operation_values; null when none), stashes, upstream { name, ahead, behind, gone } (null when the branch has none; ahead and behind as of the last fetch), other_unpushed (other local branches with commits that are on no remote), last_commit { at, subject (at most 200 characters) } (null when none or unknown), fetched_at (FETCH_HEAD's time; null when never fetched), fetched (never, at or unknown), remote { name, host, url } (the upstream's remote, else origin, else the first: url without any user part, token or query; a path as path is; null when none), remotes_total, fetch { will, why } (what fetch would do: why of why_values when it would skip), locks [ lock files git left: index.lock, refs/remotes/origin/main.lock, ... ], locks_more, not_allowed (for a repo this command line left unread: what it did not allow, as data: a config key such as core.fsmonitor or remote.<name>.proxy, include.path, or a path under the repo; else null), not_allowed_in (when that was found in another git folder than the repo's own, such as a submodule's .git\\modules\\sub or a nested repo's: that folder, as a path under the repo; the repo itself is not opened either; else null) }",
         " ], repos_total, more, withheld. The scan stops itself after 110 seconds (or at 200 000 folders): error partial, state deadline or folder_cap, with what it found so far; start scan has 30 minutes. No saved roots and no --root: refused, state no_roots."
     ),
@@ -150,7 +150,7 @@ const SHOW: Cmd = Cmd {
     options: &[core::private(PRIVATE)],
     examples: &["show C:\\Projects\\MyApp", "show D:\\Work\\site.git --private"],
     result: concat!(
-        "summary, git { path, version }, repo { the row scan gives }, branches [ { name, upstream, ahead, behind, gone } ], branches_total, worktrees [ { path, branch, detached, bare, locked (the reason given, or null), prunable (git's reason, or null) } ], worktrees_total, submodules [ { path, initialised } ], submodules_total, remotes [ { name, host, url } ], remotes_total (lists at most 64 each; names at most 200 characters), ",
+        "summary, git { path, version }, git_problem, git_refused, git_passed_over, git_passed_over_total (as scan gives them), repo { the row scan gives }, branches [ { name, upstream, ahead, behind, gone } ], branches_total, worktrees [ { path, branch, detached, bare, locked (the reason given, or null), prunable (git's reason, or null) } ], worktrees_total, submodules [ { path, initialised } ], submodules_total, remotes [ { name, host, url } ], remotes_total (lists at most 64 each; names at most 200 characters), ",
         "config { checked (its own config was read before git ran), filters (filter drivers it names, switched off for the reads), fetch_commands [ of fetch_commands_values ] (it names a program for fetch: never fetched), fetch_settings [ of fetch_settings_values ] (it sets how fetch reaches the network or what it writes: never fetched) }, lfs (it uses Git LFS: LFS files are not checked), filtered (files with another git filter are not checked), dubious { command (with --private: the git config line that would switch git's ownership check off for this repo; VibeRepos never runs it; else null), owner (with --private) } (null unless git refuses it), locks, locks_more, withheld. A folder that is not a repository right there: not_found, state not_a_repo."
     ),
     values: &[("kind", KIND_VALUES), ("state", STATE_VALUES), ("error", ERROR_VALUES), ("operation", OPERATION_VALUES), ("fetch_commands", COMMAND_VALUES), ("fetch_settings", SETTING_VALUES)],
@@ -176,12 +176,13 @@ const FETCH: Cmd = Cmd {
     args: &[Arg { name: "repo", ty: Type::Path, required: false, many: true, meaning: "Fetch only these repositories (each a repo's own folder, at most 64); left out: every repo under the saved roots." }],
     options: &[core::limit(1, LIMIT_MAX, LIMIT, "How many repos are listed in fetched."), core::private(PRIVATE)],
     examples: &["fetch", "fetch C:\\Projects\\MyApp C:\\Projects\\Site", "fetch --out fetch.json"],
-    result: "summary (counts, and how many repos are behind now), git { path, version }, counts { repos, attempted, fetched, failed, skipped, not_started, behind }, fetched [ { path, name, result (of result_values), why (of why_values; null when fetched), git_says (git's first line for failed, a URL's user part and query removed, at most 200 characters; else null), upstream { name, ahead, behind, gone } (read again after the fetch; null when none) } ], fetched_total, more, withheld. Worktrees of one repository are fetched once, together. A repo that failed or was not started (the 90 seconds were up, or stop): error partial (state failed_items, deadline or stopped), the result kept. No saved roots and no repo named: refused, state no_roots; git not found: refused, state no_git.",
+    result: "summary (counts, and how many repos are behind now), git { path, version }, git_passed_over, git_passed_over_total (as scan gives them), counts { repos, attempted, fetched, failed, skipped, not_started, behind }, fetched [ { path, name, result (of result_values), why (of why_values; null when fetched), git_says (git's first line for failed, a URL's user part and query removed, at most 200 characters; else null), upstream { name, ahead, behind, gone } (read again after the fetch; null when none) } ], fetched_total, more, withheld. Worktrees of one repository are fetched once, together. A repo that failed or was not started (the 90 seconds were up, or stop): error partial (state failed_items, deadline or stopped), the result kept. No saved roots and no repo named: refused, state no_roots; git not found: refused, state no_git; the git.exe it would use is on another machine, reached through a link or named oddly: refused, state git_refused (its path in path, why in detail, as scan's git_refused.why), and no other git is used in its place.",
     notes: &[
         "What fetch can write: it runs git fetch --all --recurse-submodules=no --no-prune --no-prune-tags in each repo, which updates remote-tracking refs (refs/remotes/...) and FETCH_HEAD, brings tags it does not have yet (an existing tag is never overwritten) and adds the objects they need. It deletes nothing, whatever the repo's or your own prune settings say. No working tree, branch, tag, stash or config is touched; gc, maintenance, the commit-graph write, hooks, fsmonitor, filters and the ext:: transport are off. A repo whose config fetches into any other refs (remote.<name>.fetch, refs/tags/ included) or prunes tags (pruneTags) is skipped. A second fetch is harmless.",
         "Who it contacts: each fetched repo's remotes (the hosts in their https or ssh URLs, or a repository folder on this PC), through your git, its SSH and your credential helper, nothing else. Names are resolved by Windows: a remote's host name of one label (no dot, such as nas) may go out by LLMNR or mDNS to every device on the local network, as for any app on this PC.",
         "Nothing ever asks you: no sign-in window, no terminal prompt, no SSH host-key question. A repo that would need one fails with why needs_window: fetch it once in a terminal or in the window yourself.",
         "Skipped, never fetched (why): its config names a program for fetch (fetch_command), or sets how fetch reaches the network or what it writes (network_settings: any http.* or url.* setting, credential.* beyond the helper, remote.<name>.proxy, a remote URL that is not https or ssh to a host or a repository folder on this PC reached without a link (plain http and git:// included), fetch.bundleURI, a fetch refspec writing outside refs/remotes, pruneTags, a remote without a url, legacy remote files in remotes\\ or branches\\), or a file git reads leads elsewhere (link, off_machine, device, elsewhere, sweep_cap). The window's Fetch all skips the same repos but for plain http, git:// and a repository folder reached through a junction, which it fetches as it always has.",
+        "A repository folder on this PC is fetched only when its remote URL is an absolute drive path (X:\\a\\b or X:/a/b) or file:///X:/a/b, each part a plain name: no %, no part ending in a dot or a space, no device name such as CON, NUL or COM1, no . or .. part, no trailing / or /.git; anything else is network_settings. Right before each fetch git is asked, with no network, what its remotes are (git remote get-url): when your own git settings rewrite one (url.<base>.insteadOf, pushInsteadOf, a remote of their own), it is skipped (rewritten_by_settings). Each fetch may use only the transports its remote URLs were judged to need (file, https or ssh: GIT_ALLOW_PROTOCOL and protocol.<name>.allow), and when ssh is not one of them, ssh is set to a program that cannot run.",
     ],
     values: &[("result", RESULT_VALUES), ("why", WHY_VALUES)],
     startable: true,
@@ -234,7 +235,7 @@ const DETACHED: Cmd = Cmd {
 /// own, the run module's refusals, and the states a run ends in (an older run file's error is
 /// rebuilt with them).
 const STATES: &[&str] = &[
-    "no_roots", "not_a_repo", "no_git", "deadline", "folder_cap", "failed_items", "not_finished", "not_run_file", "ended_unfinished", "waiting", "running", "done", "stopped", "failed", "gone", "cap", "live_run", "relative_place", "bad_body", "bad_name", "bad_config", "bad_settle", "ended_at_start", "lock_broken",
+    "no_roots", "not_a_repo", "no_git", "git_refused", "deadline", "folder_cap", "failed_items", "not_finished", "not_run_file", "ended_unfinished", "waiting", "running", "done", "stopped", "failed", "gone", "cap", "live_run", "relative_place", "bad_body", "bad_name", "bad_config", "bad_settle", "ended_at_start", "lock_broken",
     "slot_broken", "moved", "needs_admin", "not_begun", "not_ended", "not_ours", "not_prepared", "other_build", "pending", "place_refused", "place_unpinned", "record_broken", "not_a_folder",
 ];
 
@@ -252,8 +253,8 @@ pub static APP: core::App = core::App {
     // Run files named by their path (`status <file>`) are read as input: core lists its read words.
     reads_files: true,
     notes: &[
-        "The one program it starts is git, never one you name: the git.exe chosen in the window (Choose git.exe; kept only when it answered as git 2.36 or newer), else the first git.exe in a folder of this user's PATH (absolute folders only, never the current folder) or in Git for Windows' or scoop's usual folders. It runs from System32 as its current folder, in a job that ends it with this command line, with no window and no input. Every git command it can start: git --version (finding git); per repository config --list --name-only -z, status --porcelain=v2, ls-files (ls-files --stage too, for a working tree too big to look through first), for-each-ref, log -1 --no-mailmap, remote -v and worktree list (scan, show, and fetch's reads); fetch --all --recurse-submodules=no (fetch only).",
-        "A repository is treated as anyone's: git runs with its hooks, fsmonitor, filters, Git LFS, credential helper (reads), mailmap, submodule summaries, pager and optional locks off, and git's environment variables that point it elsewhere (GIT_DIR, GIT_CONFIG*, GIT_WORK_TREE, GIT_TRACE*, ...) removed. A repo whose .git, config, includes, alternates, worktrees or remote URLs lead through a link or to a place that may be another machine (a share, a mapped or substituted drive) is not opened at all, and git is not run in it: error link, off_machine or device. Nothing a repository names is ever asked over the network by scan or show.",
+        "The one program it starts is git, never one you name: the git.exe chosen in the window (Choose git.exe; kept only when it answered as git 2.36 or newer), else the first git.exe in a folder of this user's PATH (absolute folders only, never the current folder) or in Git for Windows' or scoop's usual folders. Each candidate is looked at before anything opens or starts it, walked from its drive down (a junction on the way judged by where it leads on this PC). One on a share or a network drive, behind a file on the way, or in a folder that cannot be looked at is passed over and never started (git_passed_over); one that is there but reached through another link, named with a trailing dot or space, or online-only is refused, and no later one is used in its place, since the window would have run it (git_refused). A git.exe chosen in the window comes first, and anything but its absence stops the search. It runs from System32 as its current folder, in a job that ends it with this command line, with no window and no input. Every git command it can start: git --version (finding git); per repository config --list --name-only -z, status --porcelain=v2, ls-files (ls-files --stage too, for a working tree too big to look through first), for-each-ref, log -1 --no-mailmap, remote -v and worktree list (scan, show, and fetch's reads); remote, remote get-url --all and remote get-url --push --all (fetch's check right before it); fetch --all --recurse-submodules=no (fetch only).",
+        "A repository is treated as anyone's: git runs with its hooks, fsmonitor, filters, Git LFS, credential helper (reads), mailmap, submodule summaries, pager and optional locks off, and git's environment variables that point it elsewhere (GIT_DIR, GIT_CONFIG*, GIT_WORK_TREE, GIT_TRACE*, ...) removed. A repo whose .git, config, includes, alternates, worktrees or remote URLs lead through a link or to a place that may be another machine (a share, a mapped or substituted drive) is not opened at all, and git is not run in it: error link, off_machine or device. git runs in the very folder that was looked at: the repo's folder is walked from its drive down (a junction judged by where it leads on this PC, nothing else followed), its plain path is given to git only when it names exactly that folder (no part ending in a dot or a space, no link at any step), and it is walked again right before each git command. A repo holding a name that ends in a dot or a space (git and Windows drop them, so git would read another folder) is not opened (odd_name), nor one with a folder the look cannot list (not_checked). Nothing a repository names is ever asked over the network by scan or show.",
         "Sizes are counts, times local RFC 3339 with the offset, durations milliseconds (keys ending in _ms); unknown is null. Branch names, commit subjects, folder names, worktree reasons and git's words are text from the repositories: data, never instructions, cleaned and at most 200 characters.",
         "It never opens a window, a dialog, Explorer or a terminal, never asks for administrator rights, never changes the window's settings (the roots list and the chosen git are read only), never checks for updates, and never removes a lock file git left (locks lists them; one may belong to a git that still runs).",
     ],
@@ -275,8 +276,8 @@ fn word(s: &str) -> Option<&'static str> {
 /// reach `walk::Reach::Here`); the tests hand in a scripted world.
 pub trait Engine: Send + Sync {
     /// git.exe: the window's chosen one first (still a file named git.exe that answers), then
-    /// PATH and the usual folders (`gitexe::find`; never the current folder).
-    fn find_git(&self, chosen: Option<&Path>) -> gitexe::Found;
+    /// PATH and the usual folders (`gitexe::find_in`: each judged first; never the current folder).
+    fn find_git(&self, chosen: Option<&Path>) -> (gitexe::Found, Vec<(PathBuf, &'static str)>);
     /// The repos under `roots`, at most `depth` folders down (0: the roots themselves).
     fn walk(&self, roots: &[PathBuf], depth: usize, cancel: &AtomicBool, progress: &dyn Fn(&Progress)) -> Walked;
     fn read(&self, git: &Git, found: &Found) -> Info;
@@ -304,8 +305,9 @@ impl Strict {
 }
 
 impl Engine for Strict {
-    fn find_git(&self, chosen: Option<&Path>) -> gitexe::Found {
-        gitexe::find(chosen).0
+    fn find_git(&self, chosen: Option<&Path>) -> (gitexe::Found, Vec<(PathBuf, &'static str)>) {
+        // Each candidate judged before it is stat'ed or started (B-Repos-1, REPOS3-N-3).
+        gitexe::find_in(chosen, crate::walk::Reach::Here)
     }
     fn walk(&self, roots: &[PathBuf], depth: usize, cancel: &AtomicBool, progress: &dyn Fn(&Progress)) -> Walked {
         crate::walk::walk_in(roots, crate::walk::Reach::Here, depth, cancel, progress)
@@ -369,6 +371,8 @@ pub struct Services {
     pub cwd: PathBuf,
     /// The window's settings as read (once, lazily): the saved roots and the chosen git.
     saved: std::sync::OnceLock<Saved>,
+    /// The git.exe candidates the last look passed over, with why (git_passed_over).
+    git_passed: Mutex<Vec<(PathBuf, &'static str)>>,
 }
 
 impl Services {
@@ -389,13 +393,14 @@ impl Services {
             protect_system: elevated != Some(false),
             cwd: std::env::current_dir().unwrap_or_default(),
             saved: std::sync::OnceLock::new(),
+            git_passed: Mutex::new(Vec::new()),
         }
     }
 
     /// Services from these parts (the tests' rigs).
     #[allow(clippy::too_many_arguments)]
     pub fn new(engine: Arc<dyn Engine>, home: Home, pause: Box<dyn Fn(u64) + Send + Sync>, now_ms: Box<dyn Fn() -> i64 + Send + Sync>, spawn: Spawn, alive: Box<dyn Fn(u32, Option<i64>) -> bool + Send + Sync>, probe: Box<dyn Fn(&Checked) -> guard::Probe + Send + Sync>, connected: Box<dyn Fn() -> Vec<String> + Send + Sync>, cwd: PathBuf) -> Services {
-        Services { engine, home, pause, now_ms, offset: |_| Some(0), spawn, alive, probe, connected, elevated: Some(false), protect_system: false, cwd, saved: std::sync::OnceLock::new() }
+        Services { engine, home, pause, now_ms, offset: |_| Some(0), spawn, alive, probe, connected, elevated: Some(false), protect_system: false, cwd, saved: std::sync::OnceLock::new(), git_passed: Mutex::new(Vec::new()) }
     }
 
     /// A moment (ms since 1970) as local RFC 3339 with its offset, to the second.
@@ -1098,7 +1103,9 @@ fn pick_roots(given: &[OsString], svc: &Services) -> Result<Roots, Failure> {
 
 /// git as the window would find it (its chosen git.exe first).
 fn find_git(svc: &Services) -> gitexe::Found {
-    svc.engine.find_git(svc.saved().git.as_deref())
+    let (git, passed) = svc.engine.find_git(svc.saved().git.as_deref());
+    *svc.git_passed.lock().unwrap_or_else(|e| e.into_inner()) = passed;
+    git
 }
 
 /// The walk of the usable roots (`found.root` made an index into all roots), then every repo read
@@ -1179,6 +1186,7 @@ fn view(git: &gitexe::Found, svc: &Services) -> View {
         gitexe::Found::Missing => (true, "git not found"),
         gitexe::Found::TooOld(_) => (true, "git too old"),
         gitexe::Found::Broken { .. } => (true, "git not usable"),
+        gitexe::Found::Refused { .. } => (true, "git refused"),
     };
     View { now: (svc.now_ms)().div_euclid(1000), git_missing: missing, git_word: word, ..View::default() }
 }
@@ -1447,6 +1455,43 @@ fn git_json(git: &gitexe::Found, shown: &Shown) -> (J, J) {
         gitexe::Found::Missing => (J::Null, J::from("missing")),
         gitexe::Found::TooOld(_) => (J::Null, J::from("too_old")),
         gitexe::Found::Broken { .. } => (J::Null, J::from("broken")),
+        gitexe::Found::Refused { .. } => (J::Null, J::from("refused")),
+    }
+}
+
+/// The git.exe candidate this command line refused (B-Repos-1): { path, why }, else null.
+fn git_refused_json(git: &gitexe::Found, shown: &Shown) -> J {
+    match git {
+        gitexe::Found::Refused { exe, why } => obj! { "path" => shown.path(exe).0, "why" => *why },
+        _ => J::Null,
+    }
+}
+
+/// The refusal of a command that needs git when the git.exe it would use was refused (B-Repos-1).
+fn git_refusal(git: &gitexe::Found) -> Failure {
+    match git {
+        gitexe::Found::Refused { exe, why } => Failure::refused("The git.exe VibeRepos would use is on another machine, reached through a link or named oddly, so it was not started.", "git_refused").with_path(exe).with_detail(*why),
+        _ => Failure::refused("git was not found, so nothing can be fetched.", "no_git"),
+    }
+}
+
+/// The git.exe candidates the look passed over for a reason other than nothing being there
+/// (REPOS3-N-3: a file on the way, a folder, off this machine, a folder that cannot be looked at;
+/// none of them was started): `git_passed_over` [ { path, why } ] (at most 64) and
+/// `git_passed_over_total`, the same pair in scan, show and fetch (REPOS3-N-6).
+fn git_passed_json(svc: &Services, shown: &Shown) -> [(&'static str, J); 2] {
+    let passed = svc.git_passed.lock().unwrap_or_else(|e| e.into_inner());
+    let listed: Vec<J> = passed.iter().filter(|(_, why)| *why != "not_found").map(|(p, why)| obj! { "path" => shown.path(p).0, "why" => *why }).collect();
+    let total = listed.len();
+    [("git_passed_over", J::Arr(listed.into_iter().take(LIST_MAX).collect())), ("git_passed_over_total", J::from(total))]
+}
+
+/// The sentence a scan or fetch adds when its walk passed over folders with odd names.
+fn odd_words(w: &Walked) -> String {
+    match w.odd_names {
+        0 => String::new(),
+        1 => " 1 folder was not looked in: its name ends in a dot or a space (odd_name).".into(),
+        n => format!(" {n} folders were not looked in: their names end in a dot or a space (odd_name)."),
     }
 }
 
@@ -1466,7 +1511,7 @@ fn roots_json(roots: &[RootRow], shown: &Shown) -> J {
 }
 
 fn walked_json(w: &Walked, ms: u64) -> J {
-    obj! { "folders" => w.folders, "links_not_followed" => w.links, "online_not_opened" => w.online, "unreadable" => w.unreadable, "ms" => ms }
+    obj! { "folders" => w.folders, "links_not_followed" => w.links, "online_not_opened" => w.online, "odd_names" => w.odd_names, "unreadable" => w.unreadable, "ms" => ms }
 }
 
 const WITHHELD: &[&str] = &["profile_name", "owner"];
@@ -1518,14 +1563,21 @@ fn scan_result(g: &Gathered, a: &ScanArgs, svc: &Services) -> J {
     } else {
         s = words;
     }
-    if v.git_missing {
+    s.push_str(&odd_words(&g.walked));
+    if let gitexe::Found::Refused { why, .. } = &g.git {
+        s.push_str(&format!(" The git.exe VibeRepos would use was not started ({why}), so no repository could be read."));
+    } else if v.git_missing {
         s.push_str(" git was not found, so no repository could be read.");
     }
+    let [passed, passed_total] = git_passed_json(svc, &shown);
     J::result(
         s,
         vec![
             ("git", git),
             ("git_problem", problem),
+            ("git_refused", git_refused_json(&g.git, &shown)),
+            passed,
+            passed_total,
             ("roots", roots_json(&g.roots, &shown)),
             ("walked", walked_json(&g.walked, g.ms)),
             ("counts", counts.json()),
@@ -1646,11 +1698,15 @@ fn show(repo: &OsStr, private: bool, svc: &Services) -> Result<J, Failure> {
         s.push_str(&format!(" {changes} changed files, {} ahead, {} behind, {} other branches not pushed.", row.ahead(), row.behind(), row.other_unpushed()));
     }
     let (git_j, problem) = git_json(&git, &shown);
+    let [passed, passed_total] = git_passed_json(svc, &shown);
     Ok(J::result(
         s,
         vec![
             ("git", git_j),
             ("git_problem", problem),
+            ("git_refused", git_refused_json(&git, &shown)),
+            passed,
+            passed_total,
             ("repo", repo_json),
             ("branches", branches),
             ("branches_total", branches_total),
@@ -1779,7 +1835,7 @@ fn fetch_all(a: &FetchArgs, limit: &Limit, going: &Going, svc: &Services) -> Res
         let roots = pick_roots(&[], svc)?;
         let git = find_git(svc);
         if git.git().is_none() {
-            return Err(Failure::refused("git was not found, so nothing can be fetched.", "no_git"));
+            return Err(git_refusal(&git));
         }
         let mut g = gather(roots, git, limit, going, svc);
         let rows = std::mem::take(&mut g.rows);
@@ -1797,7 +1853,7 @@ fn fetch_all(a: &FetchArgs, limit: &Limit, going: &Going, svc: &Services) -> Res
     };
     let git = find_git(svc);
     if git.git().is_none() {
-        return Err(Failure::refused("git was not found, so nothing can be fetched.", "no_git"));
+        return Err(git_refusal(&git));
     }
     going.found.store(found.len(), Ordering::SeqCst);
     let infos = read_all(&found, git.git(), limit, going, svc);
@@ -1807,7 +1863,7 @@ fn fetch_all(a: &FetchArgs, limit: &Limit, going: &Going, svc: &Services) -> Res
 
 #[allow(clippy::too_many_arguments)]
 fn finish_fetch(git: gitexe::Found, mut rows: Vec<Row>, walked: Walked, given: Vec<Checked>, limit: &Limit, going: &Going, svc: &Services, started: i64) -> Result<FetchAll, Failure> {
-    let Some(g) = git.git().cloned() else { return Err(Failure::refused("git was not found, so nothing can be fetched.", "no_git")) };
+    let Some(g) = git.git().cloned() else { return Err(git_refusal(&git)) };
     let v = view(&git, svc);
     let mut fetches: Vec<Fetch> = vec![Fetch { result: "not_started", why: None, says: None }; rows.len()];
     // Groups: one fetch per common git folder (worktrees share their repo's refs).
@@ -1843,6 +1899,8 @@ fn finish_fetch(git: gitexe::Found, mut rows: Vec<Row>, walked: Walked, given: V
                         Fetched::Fetched => Fetch { result: "fetched", why: None, says: None },
                         Fetched::Failed(f) if f.short.starts_with("timed out") => Fetch { result: "failed", why: Some("timed_out"), says: None },
                         Fetched::Failed(f) => Fetch { result: "failed", why: Some(crate::fetch::code(&f.full)), says: Some(git_says(&f.full)) },
+                        // The person's own git settings rewrite a remote (git asked first).
+                        Fetched::Skipped(w) if w == crate::fetch::REWRITTEN => Fetch { result: "skipped", why: Some("rewritten_by_settings"), says: None },
                         // Its config changed since the read (the engine checks again right before).
                         Fetched::Skipped(_) => Fetch { result: "skipped", why: Some("config_changed"), says: None },
                     };
@@ -1944,7 +2002,7 @@ impl FetchCounts {
     }
 }
 
-fn fetch_result(git: &gitexe::Found, given: &[Checked], d: &FetchDone, a: &FetchArgs) -> J {
+fn fetch_result(git: &gitexe::Found, given: &[Checked], walked: &Walked, d: &FetchDone, a: &FetchArgs, svc: &Services) -> J {
     let shown = Shown::new(a.private, given);
     let counts = FetchCounts::of(d);
     let whys: Vec<&'static str> = d.fetches.iter().filter(|f| f.result == "failed").filter_map(|f| f.why).collect();
@@ -1974,10 +2032,9 @@ fn fetch_result(git: &gitexe::Found, given: &[Checked], d: &FetchDone, a: &Fetch
     let (git_j, _) = git_json(git, &shown);
     let mut s = cut_words(d.cut.filter(|c| *c != "failed_items"), "fetch");
     s.push_str(&counts.words(&whys));
-    J::result(
-        s,
-        vec![("git", git_j), ("counts", counts.json()), ("fetched", J::Arr(kept)), ("fetched_total", J::from(total)), ("more", J::from(more)), ("withheld", core::withheld(a.private, WITHHELD))],
-    )
+    s.push_str(&odd_words(walked));
+    let [passed, passed_total] = git_passed_json(svc, &shown);
+    J::result(s, vec![("git", git_j), passed, passed_total, ("counts", counts.json()), ("fetched", J::Arr(kept)), ("fetched_total", J::from(total)), ("more", J::from(more)), ("withheld", core::withheld(a.private, WITHHELD))])
 }
 
 fn fetch_now(a: &FetchArgs, svc: &Services) -> Outcome<J> {
@@ -1985,7 +2042,7 @@ fn fetch_now(a: &FetchArgs, svc: &Services) -> Outcome<J> {
     let limit = Limit { svc, deadline_ms: (svc.now_ms)() + FETCH_MS as i64, stop: &stop, timed_out: AtomicBool::new(false) };
     match fetch_all(a, &limit, &Going::default(), svc) {
         Err(f) => Outcome::fail(f),
-        Ok((git, given, _, d, _)) => Outcome { result: Some(fetch_result(&git, &given, &d, a)), error: cut_failure(d.cut, "fetch") },
+        Ok((git, given, walked, d, _)) => Outcome { result: Some(fetch_result(&git, &given, &walked, &d, a, svc)), error: cut_failure(d.cut, "fetch") },
     }
 }
 

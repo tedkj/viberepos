@@ -142,6 +142,18 @@ pub fn name_surrogate(tag: u32) -> bool {
     tag & 0x2000_0000 != 0
 }
 
+/// A listed name that is not one plain name (A-Repos-1): empty, `.` or `..`, ending in a dot or a
+/// space, over 255 characters, or holding a control character or one of `\ / : * ? " < > |`.
+/// Windows drops a trailing dot or space when it opens a plain path, and so does git (it works in
+/// plain paths, even when handed a `\\?\` one), so a real folder `j.` would be checked while git
+/// reads `j` beside it (a junction to anywhere on this PC). The command line's walk skips such a
+/// folder and its looks refuse a repo that holds one (`discover::Off::OddName`).
+pub fn odd_name(name: &[u16]) -> bool {
+    let (dot, space) = (b'.' as u16, b' ' as u16);
+    let bad = |c: u16| c < 32 || "\\/:*?\"<>|".encode_utf16().any(|b| b == c);
+    name.is_empty() || name.len() > 255 || name == [dot] || name == [dot, dot] || matches!(name.last(), Some(&c) if c == dot || c == space) || name.iter().any(|&c| bad(c))
+}
+
 // ---------- the listing ----------
 
 /// One folder entry.
@@ -303,6 +315,120 @@ fn parse(buf: &[u64], class: i32, out: &mut Listing) -> bool {
     }
 }
 
+// ---------- the command line's hold on a place (cli_guard's walk) ----------
+
+/// The path rule's places with no server at all: a share is never taken (the command line's
+/// reads of a repo's files, the folder git runs in, a git.exe candidate: B-Repos-1).
+pub struct NoServers;
+
+impl crate::cli_guard::Places for NoServers {
+    fn remembered(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn connected(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// A walked verbatim path (`\\?\X:\...`, `cli_guard::Walked::as_path`) as the plain path a program
+/// that cannot take verbatim paths is given (`X:\...`). None for any other form (a volume reached
+/// by its GUID, a share): such a place is never handed to git.
+pub fn plain_of(verbatim: &Path) -> Option<PathBuf> {
+    let u = units(verbatim);
+    let pre: Vec<u16> = "\\\\?\\".encode_utf16().collect();
+    let rest = u.strip_prefix(pre.as_slice())?;
+    let drive = rest.len() >= 3 && rest[0] < 128 && (rest[0] as u8).is_ascii_alphabetic() && rest[1] == b':' as u16 && rest[2] == b'\\' as u16;
+    drive.then(|| crate::host::path_from_wide(rest))
+}
+
+/// Why the command line will not hold a place (`hold`): a code of `discover::Off`.
+fn off_of(r: crate::cli_guard::WalkRefusal) -> crate::discover::Off {
+    use crate::cli_guard::WalkRefusal as W;
+    use crate::discover::Off;
+    match r {
+        W::Network => Off::OffMachine,
+        W::Device => Off::Device,
+        W::OddName => Off::OddName,
+        W::Link | W::TooDeep => Off::Link,
+        W::Placeholder | W::NotAFolder | W::Missing { .. } | W::Os(_) | W::Changed => Off::Unlisted,
+    }
+}
+
+/// A place on this PC the command line holds by identity (A-Repos-1, B-Repos-1): walked from the
+/// drive down by the guard, every step opened as itself (no link followed, no name with a trailing
+/// dot or space, no cloud placeholder), and its plain path (`path`) proved to name exactly that
+/// place, so a program that only takes plain paths (git) is handed the place that was checked.
+/// Holds no handle: `holds` walks it again, from the drive down, right before each use.
+pub struct Held {
+    walked: crate::cli_guard::Walked,
+    plain: PathBuf,
+}
+
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Held").field("plain", &self.plain).finish()
+    }
+}
+
+impl Held {
+    /// The plain path that names the place (`X:\...`, the names as the volume stores them).
+    pub fn path(&self) -> &Path {
+        &self.plain
+    }
+
+    /// Whether the place is a folder (else a plain file: the walk refuses links and placeholders).
+    pub fn is_folder(&self) -> bool {
+        self.walked.is_folder()
+    }
+
+    /// Whether the plain path still names the very place that was held: walked again from the
+    /// drive down by the same strict rule, step for step the same folders and file by identity
+    /// (`cli_guard::Walked::rewalk`). The new walk's handle is let go at once.
+    pub fn holds(&self) -> bool {
+        self.reprove().is_some()
+    }
+
+    /// `holds`, keeping the new walk: its last folder's handle (opened as itself, shared for
+    /// reading, writing and deleting) stays open for as long as the caller keeps the `Walked`.
+    /// NTFS then refuses to rename or move that folder or any folder above it, so the place cannot
+    /// be swapped while a program runs there (`read::Ctx::output`, REPOS3-N-4). None: not the same.
+    pub fn reprove(&self) -> Option<crate::cli_guard::Walked> {
+        self.walked.rewalk().ok()
+    }
+}
+
+/// `path` held as the command line holds a place git will run in, or a git.exe it will start
+/// (`Held`). The path rule (no server), then the guard's walk with `junctions` (a junction onto a
+/// folder of this PC judged by its target; `false` refuses every link on the way); the walked
+/// verbatim path (the target's, past a junction) must be a drive path; its plain form is walked
+/// again with NO link allowed at any step, and must come out as the very same verbatim path: then
+/// the plain path has no part Windows would rewrite (a trailing dot or space, a short name) and no
+/// reparse point at any step, so it names exactly what was walked. git takes no verbatim path (it
+/// works in plain ones even when handed `\\?\`: measured with git 2.53), so this is how it gets
+/// the checked place. Err: why, as `discover::Off` (`Unlisted` for Windows' own refusals, a
+/// placeholder, a place that is not there), with the walk's own refusal when a walk made it (None:
+pub fn hold(path: &Path, junctions: bool) -> Result<Held, (crate::discover::Off, Option<crate::cli_guard::WalkRefusal>)> {
+    use crate::cli_guard::{self as guard, Refusal, WalkRules};
+    use crate::discover::Off;
+    let checked = |p: &Path| {
+        guard::check_path(p, Path::new(""), &NoServers).map_err(|r| match r {
+            Refusal::UnknownServer | Refusal::ServerForm | Refusal::VerbatimShare => (Off::OffMachine, None),
+            Refusal::Device => (Off::Device, None),
+            _ => (Off::Unlisted, None),
+        })
+    };
+    let walk = |c: &guard::Checked, rules: WalkRules| guard::walk(c, rules).map_err(|r| (off_of(r), Some(r)));
+    let first = walk(&checked(path)?, WalkRules { junctions, ..WalkRules::default() })?;
+    let plain = plain_of(first.as_path()).ok_or((Off::Device, None))?;
+    drop(first);
+    let mut strict = walk(&checked(&plain)?, WalkRules::default())?;
+    if units(strict.as_path()) != long(&units(&plain)) {
+        return Err((Off::OddName, None));
+    }
+    strict.release();
+    Ok(Held { walked: strict, plain })
+}
+
 // ---------- the walk ----------
 
 /// A repo (or a broken `.git`) the walk found.
@@ -341,6 +467,9 @@ pub struct Walked {
     pub links: u64,
     /// Online-only cloud folders not opened (X15WFS-9).
     pub online: u64,
+    /// Folders not looked in because their name is not one plain name (`odd_name`: a trailing dot
+    /// or space, ...): the command line's walk only (A-Repos-1); the window's counts none.
+    pub odd_names: u64,
     /// Folders that could not be read (below the roots).
     pub unreadable: u64,
     /// The first of them, in words.
@@ -514,6 +643,12 @@ fn walk_with(roots: &[PathBuf], max_depth: usize, first_only: bool, reach: Reach
                         }
                         Sub::Online => {
                             w.online += 1;
+                            continue;
+                        }
+                        // The command line's walk: a folder git would reach by another name (a
+                        // trailing dot or space dropped) is not looked in, and counted.
+                        Sub::Walk if reach == Reach::Here && odd_name(&it.name) => {
+                            w.odd_names += 1;
                             continue;
                         }
                         Sub::Walk => {}
@@ -738,7 +873,7 @@ fn link_on_the_way(full: &Path) -> Option<PathBuf> {
 
 /// The reparse tag of a junction (a mount point): it names a folder on a volume of this machine,
 /// never a share (a symbolic link may name one).
-const TAG_JUNCTION: u32 = 0xA000_0003;
+pub const TAG_JUNCTION: u32 = 0xA000_0003;
 
 /// The reparse tag of the reparse point at `p`, read from the point itself (never followed).
 fn reparse_tag(p: &Path) -> Option<u32> {
