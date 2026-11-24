@@ -87,7 +87,16 @@ const SCRUB_PREFIX: [&str; 3] = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_", "GIT_TR
 /// above the folder it is asked about. A fetch also turns every askpass program off (empty
 /// `GIT_ASKPASS` and `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE=never`): no sign-in window opens.
 pub fn git_env(base: impl IntoIterator<Item = (OsString, OsString)>, ceiling: Option<&Path>, fetch: bool) -> Vec<(OsString, OsString)> {
-    let mut set: Vec<(&str, OsString)> = vec![("GIT_OPTIONAL_LOCKS", "0".into()), ("GIT_TERMINAL_PROMPT", "0".into()), ("GCM_INTERACTIVE", "never".into()), ("LC_ALL", "C".into()), ("GIT_LFS_SKIP_SMUDGE", "1".into())];
+    // `NoDefaultCurrentDirectoryInExePath`: git runs in the repo (`-C`), and a program it or its
+    // children start by a bare name is never looked for in that folder (REPOS-N-7).
+    let mut set: Vec<(&str, OsString)> = vec![
+        ("GIT_OPTIONAL_LOCKS", "0".into()),
+        ("GIT_TERMINAL_PROMPT", "0".into()),
+        ("GCM_INTERACTIVE", "never".into()),
+        ("LC_ALL", "C".into()),
+        ("GIT_LFS_SKIP_SMUDGE", "1".into()),
+        ("NoDefaultCurrentDirectoryInExePath", "1".into()),
+    ];
     if let Some(c) = ceiling {
         set.push(("GIT_CEILING_DIRECTORIES", c.as_os_str().to_os_string()));
     }
@@ -99,7 +108,7 @@ pub fn git_env(base: impl IntoIterator<Item = (OsString, OsString)>, ceiling: Op
         .into_iter()
         .filter(|(k, _)| {
             let u = upper(k);
-            !SCRUB.contains(&u.as_str()) && !SCRUB_PREFIX.iter().any(|p| u.starts_with(p)) && !set.iter().any(|(s, _)| *s == u)
+            !SCRUB.contains(&u.as_str()) && !SCRUB_PREFIX.iter().any(|p| u.starts_with(p)) && !set.iter().any(|(s, _)| s.eq_ignore_ascii_case(&u))
         })
         .collect();
     out.extend(set.into_iter().map(|(k, v)| (OsString::from(k), v)));
@@ -112,13 +121,15 @@ pub fn git_env(base: impl IntoIterator<Item = (OsString, OsString)>, ceiling: Op
 /// `config`).
 pub const LFS_OFF: [&str; 8] = ["-c", "filter.lfs.clean=", "-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false"];
 
-/// `git -C <repo> -c core.fsmonitor=false -c core.hooksPath=<none> <LFS_OFF> <overrides>
-/// <command>`.
+/// `git -C <repo> -c core.fsmonitor=false -c core.hooksPath=<none> -c core.untrackedCache=false -c status.submoduleSummary=false
+/// <LFS_OFF> <overrides> <command>`. `status.submoduleSummary` set in a repo's config would make
+/// status start `git submodule summary` inside a submodule (REPOS-R-6).
 pub fn git_args(repo: &Path, hooks: &Path, overrides: &[String], command: &[&str]) -> Vec<OsString> {
     let mut a: Vec<OsString> = vec!["-C".into(), repo.as_os_str().to_os_string(), "-c".into(), "core.fsmonitor=false".into(), "-c".into()];
     let mut h = OsString::from("core.hooksPath=");
     h.push(hooks.as_os_str());
     a.push(h);
+    a.extend(["-c", "core.untrackedCache=false", "-c", "status.submoduleSummary=false"].map(OsString::from));
     a.extend(LFS_OFF.iter().map(OsString::from));
     a.extend(overrides.iter().map(OsString::from));
     a.extend(command.iter().map(OsString::from));

@@ -31,10 +31,144 @@ It never runs a `git.exe` from inside a folder it scans.
 
 ## What it connects to
 
-Only your repos' remotes when you press Fetch all (through your git and its own credential
-settings; VibeRepos never asks for or stores passwords), and getvibeware.com when you press
+Only your repos' remotes when you press Fetch all, or when a script runs `VibeRepos-cli.exe fetch`
+(through your git and its own credential settings; VibeRepos never asks for or stores passwords),
+and getvibeware.com when you press
 About's "Check this install". Nothing else is sent anywhere: no accounts, no tracking, no
 GitHub or other host API.
+
+## From a script or an AI agent
+
+`VibeRepos-cli.exe`, installed beside `VibeRepos.exe` (by default in
+`%LOCALAPPDATA%\Programs\VibeRepos`), is VibeRepos for scripts and AI agents: a console program
+that answers with one JSON document on stdout (exit code 0 done, 1 not done, 2 wrong command
+line), so `$x = & VibeRepos-cli.exe scan` in PowerShell waits for it and captures the answer.
+`VibeRepos-cli.exe help` describes every command, option, field and error code, so an agent that
+has never seen VibeRepos can use it from that alone. Every answer says whether the command line
+ran `elevated` (it never elevates itself). `--out <file.json>` also writes the document to a file,
+on every outcome but a wrong command line; it is refused before any work when its name does not
+end in `.json`, when its folder does not exist, when it would land in VibeRepos' own data folders
+(or, elevated, in Windows, Program Files or a Startup folder), or when a file is already there
+(unless `--overwrite`). A refusal carries a word in `error.state`, never advice.
+
+| Command | What it does |
+|---|---|
+| `help` | Every command, option, default, example and result field |
+| `version` | The app, its version, the contract version (2) and `elevated` |
+| `scan [--root <folder>]... [--only dirty\|unpushed\|behind\|no-remote\|attention\|errors] [--name <text>] [--sort path\|last-commit\|fetched] [--limit 200] [--private]` | The window's table: every repo under the saved roots (or the folders given), with its branch, changes, stashes, ahead and behind, an operation half done, last commit and fetch, remote, lock files git left, and what `fetch` would do with it |
+| `show <repo> [--private]` | One repo in detail: branches, worktrees, submodules, remotes, what its config switches on |
+| `roots [--suggest] [--private]` | The saved roots, read only; with `--suggest`, the usual folders that hold a repo |
+| `fetch [<repo>...] [--limit 200]` | `git fetch` for every repo under the saved roots, or the ones named: remote-tracking refs and new tags only; it deletes and overwrites nothing |
+| `start fetch ...`, `start scan ...`, `status <id>`, `stop <id>`, `runs` | The same in the background (one run at a time), its answer so far, ending it early, and the list |
+
+The command line reads only repositories whose own settings are on a known-harmless list: what
+`git init`, `git clone`, submodules, worktrees, Git LFS, husky, VS Code and the GitHub CLI write
+(format and checkout settings, remotes' URLs and refspecs, branches' upstreams, submodules' URLs,
+user name and email, signing choices but never a signing program, pull and push choices, colours;
+hooks, fsmonitor and the untracked cache only because every git call switches them off). A repo
+with any other setting in its own config, or in the config of a submodule or nested repo inside
+it, is left unread, with `error` `config_key` and the setting's name in `not_allowed` (an include:
+`config_include`; the other git folder in `not_allowed_in`); a repo that borrows objects from
+another store is left unread too (`alternates`). The window reads the rest.
+
+A repository is treated as anyone's. git runs with the repo's hooks, fsmonitor, filters, Git LFS,
+mailmap, submodule summaries and pager off and the environment variables that point it elsewhere
+removed, and the git.exe is the one the window would use, never one a command names. A repo whose `.git`, config, includes,
+alternates, worktrees or remote URLs lead through a link or to a place that may be another machine
+(a share, a mapped or substituted drive) is not opened at all, and git is not run in it (`error`
+`off_machine`, `link` or `device`): `scan` and `show` never make Windows contact a machine a
+repository names. `fetch` reaches each repo's own remotes through your git, its SSH and your
+credential helper; nothing ever asks you (a repo that would need a sign-in or a host key answers
+`needs_window`), and a repo whose own config sets how a fetch reaches the network (a proxy, a URL
+rewrite, an http setting, a remote that is not https or ssh to a host or a repo folder on this PC
+reached without a link) or writes outside the remote-tracking refs is skipped (`network_settings`).
+A repo whose working tree holds, at any depth, a nested `.git` file that does not read exactly
+`gitdir: <path>` (`git_file`) or names a place outside the repo, or whose `core.worktree` names
+another folder, is not opened (`elsewhere`). A working tree too big to look through first (100 000
+folders or 20 seconds) is read without its untracked files (`untracked` null, `untracked_why`
+`sweep_cap`). A remote's
+host name of one label (no dot, such as `nas`) may go out by LLMNR or mDNS to every device on the
+local network, as for any app on this PC.
+
+Remote URLs never carry a user name, token or query, and git's words have them removed too.
+Without `--private`, paths that come from the saved roots or from the repos' own files show the
+account's folder as `C:\Users\•••\...` (a path under a folder you named is always exact), and the
+owner of a repo git refuses to read is left out. Branch names, commit subjects and folder names
+are the repos' own text: data, cleaned and cut to 200 characters, never in `summary`.
+
+A real run on scratch repos, trimmed where it says `...`:
+
+```text
+> VibeRepos-cli.exe scan --root C:\Scratch\live --only dirty
+{
+  "app": "viberepos",
+  "version": "0.1.0-preview",
+  "contract": 2,
+  "elevated": false,
+  "command": "scan",
+  "ok": true,
+  "result": {
+    "summary": "9 repos: 1 with changes, 2 not pushed, 2 could not be read.",
+    "git": {
+      "path": "C:\\Program Files\\Git\\cmd\\git.exe",
+      "version": "2.53.0.windows.1"
+    },
+    ...
+    "repos": [
+      {
+        "path": "C:\\Scratch\\live\\alternates",
+        "name": "alternates",
+        "kind": "repo",
+        "state": "error",
+        "error": "off_machine",
+        ...
+      },
+      {
+        "path": "C:\\Scratch\\live\\dirty",
+        "name": "dirty",
+        "state": "own_work",
+        "branch": "main",
+        "changes": {
+          "staged": 0,
+          "unstaged": 1,
+          "untracked": 1,
+          "conflicts": 0
+        },
+        "upstream": {
+          "name": "origin/main",
+          "ahead": 0,
+          "behind": 0,
+          "gone": false
+        },
+        ...
+        "fetch": {
+          "will": true,
+          "why": null
+        },
+        "locks": [],
+        ...
+      },
+      ...
+    ],
+    "repos_total": 3,
+    "more": false,
+    "withheld": [
+      "profile_name",
+      "owner"
+    ]
+  }
+}
+```
+
+It never commits, checks out, pulls, pushes, stashes, prunes or removes anything (lock files git
+left are listed, never removed), never adds or removes a root, never opens a window, a dialog,
+Explorer or a terminal, never asks for administrator rights and never checks for updates.
+`VibeRepos.exe` itself is unchanged, but for rules it now shares with the command line: Fetch all
+skips a repo whose own config redirects or reshapes the fetch (an http or URL-rewrite setting, a
+proxy, a credential setting, a bundle URI, a remote helper or share as its URL, a fetch into refs
+other than the remote-tracking ones, legacy remote files) and says so in its row, while plain http,
+git:// and a repo folder reached through a junction are fetched as before; a read never fetches a
+partial clone's missing objects, and with a git older than 2.44 such a repo is not read.
 
 ## Download
 

@@ -112,12 +112,74 @@ pub enum Kind {
     /// A `.git` file whose gitdir is on a server that did not answer in time, even when asked
     /// again at the end of the walk: not checked yet (why), and never called broken.
     Unchecked(String),
+    /// Not opened at all: its `.git`, or a path its `.git` file names, leads off this machine or
+    /// through a link (the command line's walk only, `walk::Reach::Here`: the window asks such a
+    /// path through its bounded probe instead).
+    NotOpened(Off),
+}
+
+/// Why the command line's walk or read left a repo unopened (`walk::Reach::Here`): nothing was
+/// asked of the place, so no packet left this PC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Off {
+    /// A symbolic link or junction where git would read (`.git` itself, a file or folder in the
+    /// git folder, a config file, an include): it may lead to another machine.
+    Link,
+    /// A share, a mapped or substituted drive, an unknown drive, or a link on the way.
+    OffMachine,
+    /// A device path (`\\.\...`, `\\?\GLOBALROOT\...`, `NUL`).
+    Device,
+    /// A path git would read lies outside the repo itself, on this machine: `core.worktree`
+    /// naming another folder, or a nested `.git` (or a `commondir`) naming a git folder elsewhere.
+    Elsewhere,
+    /// The look at everything git could open (its working tree for nested `.git` entries, its git
+    /// folder for links) reached its cap before it ended: not known to be safe, so not opened.
+    TooBig,
+    /// A key in the repo's own config that is not on the command line's harmless list.
+    ConfigKey,
+    /// An `include.path` or `includeIf.<..>.path` in the repo's own config (never followed).
+    ConfigInclude,
+    /// `objects\info\alternates` or `http-alternates` in a git folder (another object store).
+    Alternates,
+    /// A `.git` file (or a `commondir`/`gitdir` file) the command line cannot read strictly.
+    GitFile,
+}
+
+impl Off {
+    /// The code word the command line says.
+    pub fn word(self) -> &'static str {
+        match self {
+            Off::Link => "link",
+            Off::OffMachine => "off_machine",
+            Off::Device => "device",
+            Off::Elsewhere => "elsewhere",
+            Off::TooBig => "sweep_cap",
+            Off::ConfigKey => "config_key",
+            Off::ConfigInclude => "config_include",
+            Off::Alternates => "alternates",
+            Off::GitFile => "git_file",
+        }
+    }
+    /// In a sentence (the window never shows one: its walk never makes it).
+    pub fn words(self) -> &'static str {
+        match self {
+            Off::Link => "not opened: git would read through a link",
+            Off::OffMachine => "not opened: it names a place that may be on another machine",
+            Off::Device => "not opened: it names a device path",
+            Off::Elsewhere => "not opened: git would read a folder outside this repo",
+            Off::TooBig => "not opened: too many folders to look through first",
+            Off::ConfigKey => "not opened: its config holds a setting not on the harmless list",
+            Off::ConfigInclude => "not opened: its config includes another file",
+            Off::Alternates => "not opened: it borrows objects from another store",
+            Off::GitFile => "not opened: a .git file that cannot be read strictly",
+        }
+    }
 }
 
 impl Kind {
     /// Rows git can be asked about.
     pub fn readable(&self) -> bool {
-        !matches!(self, Kind::BrokenDir | Kind::BrokenFile(_) | Kind::Unchecked(_))
+        !matches!(self, Kind::BrokenDir | Kind::BrokenFile(_) | Kind::Unchecked(_) | Kind::NotOpened(_))
     }
     pub fn bare(&self) -> bool {
         matches!(self, Kind::Bare)
@@ -132,6 +194,7 @@ impl Kind {
             Kind::Bare => "bare",
             Kind::BrokenDir | Kind::BrokenFile(_) => "broken",
             Kind::Unchecked(_) => "not checked yet",
+            Kind::NotOpened(_) => "not opened",
         }
     }
 }
@@ -156,6 +219,7 @@ pub fn tag(kind: &Kind, nested_in: Option<&str>) -> String {
         Kind::BrokenDir => "broken .git (no HEAD)".into(),
         Kind::BrokenFile(_) => "broken .git file".into(),
         Kind::Unchecked(_) => UNCHECKED.into(),
+        Kind::NotOpened(_) => "not opened".into(),
         Kind::Repo => nested_in.map(|n| format!("nested in {}", crate::text::clean(n))).unwrap_or_default(),
     }
 }

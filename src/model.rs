@@ -147,6 +147,9 @@ impl Row {
         if let Kind::Unchecked(w) = &self.found.kind {
             return Some(format!("{}: {}", crate::discover::UNCHECKED, clean(w)));
         }
+        if let Kind::NotOpened(off) = &self.found.kind {
+            return Some(off.words().into());
+        }
         let info = self.info.as_ref()?;
         if info.gone {
             return Some("gone since the scan".into());
@@ -466,6 +469,29 @@ pub fn order(rows: &[Row], s: Sort) -> Vec<usize> {
         }
     }
     idx
+}
+
+/// A row's dot (moved here from the controller unchanged, so the command line says the same
+/// state): 0 still being read or fetched, 4 an error or a failed fetch, 3 needs attention (an
+/// operation half done, conflicts, its upstream gone), 2 own work (changes, not pushed, behind),
+/// 1 clean.
+pub fn row_state(r: &Row, v: &View) -> i32 {
+    if r.info.is_none() && r.found.kind.readable() && !v.git_missing || matches!(r.fetch, FetchState::Queued | FetchState::Fetching) {
+        return 0;
+    }
+    if r.error(v).is_some() || matches!(r.fetch, FetchState::Failed(_)) {
+        return 4;
+    }
+    let info = r.info.as_ref();
+    let op = info.is_some_and(|i| matches!(i.op, Ok(Some(_))));
+    let st = info.and_then(|i| i.status.as_ref().ok());
+    if op || st.is_some_and(|s| s.conflicts > 0 || s.upstream_gone()) {
+        return 3;
+    }
+    if r.dirty() || r.unpushed() || r.behind() > 0 {
+        return 2;
+    }
+    1
 }
 
 /// "41 repos · 6 dirty · 3 unpushed · 2 behind · 28 no remote".

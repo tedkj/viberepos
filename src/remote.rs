@@ -142,6 +142,38 @@ pub fn parse(raw: &str) -> Url {
     Url { kind: Kind::Local, host: None, path: s.to_string(), shown: clean(if local { s } else { after_at(s) }) }
 }
 
+/// Free text (git's stderr) with every URL-like word in its shown form (`parse`): a user part
+/// (`https://tok@host`, `tok:SECRET@host:path`) and a query or fragment are gone. A word is what
+/// lies between spaces, quotes, angle brackets, parentheses, commas and semicolons; one with `://`
+/// in it, or an `@` with a colon after it, is a URL to git.
+pub fn strip_text(s: &str) -> String {
+    let sep = |c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '<' | '>' | '(' | ')' | ',' | ';' | '`');
+    let mut out = String::with_capacity(s.len());
+    let mut word = String::new();
+    let flush = |w: &mut String, out: &mut String| {
+        if w.is_empty() {
+            return;
+        }
+        let url_like = w.contains("://") || w.find('@').is_some_and(|i| w[i + 1..].contains(':'));
+        if url_like {
+            out.push_str(&parse(w).shown);
+        } else {
+            out.push_str(w);
+        }
+        w.clear();
+    };
+    for c in s.chars() {
+        if sep(c) {
+            flush(&mut word, &mut out);
+            out.push(c);
+        } else {
+            word.push(c);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
+}
+
 /// The GitHub login the user's git config names: `github.user`, else the login in a GitHub
 /// no-reply `user.email` (`<id>+<login>@users.noreply.github.com` or
 /// `<login>@users.noreply.github.com`).

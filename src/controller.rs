@@ -903,7 +903,7 @@ impl App {
     /// The row's reason not to be fetched (None: it can be).
     fn fetch_skip(&self, r: &Row) -> Option<String> {
         let info = r.info.as_ref()?;
-        crate::fetch::skip_reason(r.has_remote(), &info.config.fetch_commands, info.config.problem.as_deref(), info.dubious.is_some(), self.git().is_some())
+        crate::fetch::skip_reason(r.has_remote(), &info.config.fetch_commands, &info.config.fetch_settings, info.config.problem.as_deref(), info.dubious.is_some(), self.git().is_some())
     }
 
     /// Fetch the repos among `rows` that have a remote, once per common git folder, four at a
@@ -1123,25 +1123,6 @@ impl App {
         true
     }
 
-    fn row_state(r: &Row, v: &View) -> i32 {
-        if r.info.is_none() && r.found.kind.readable() && !v.git_missing || matches!(r.fetch, FetchState::Queued | FetchState::Fetching) {
-            return 0;
-        }
-        if r.error(v).is_some() || matches!(r.fetch, FetchState::Failed(_)) {
-            return 4;
-        }
-        let info = r.info.as_ref();
-        let op = info.is_some_and(|i| matches!(i.op, Ok(Some(_))));
-        let st = info.and_then(|i| i.status.as_ref().ok());
-        if op || st.is_some_and(|s| s.conflicts > 0 || s.upstream_gone()) {
-            return 3;
-        }
-        if r.dirty() || r.unpushed() || r.behind() > 0 {
-            return 2;
-        }
-        1
-    }
-
     /// Everything the window shows, from the state (one pass per batch of answers).
     pub fn render(&self) {
         let Some(ui) = self.ui() else { return };
@@ -1178,7 +1159,7 @@ impl App {
                 }
                 RepoRow {
                     id: i as i32,
-                    state: Self::row_state(r, &v),
+                    state: model::row_state(r, &v),
                     repo: s(&c.repo),
                     tag: s(&c.tag),
                     path_tip: s(path_tip),
@@ -1340,7 +1321,7 @@ impl App {
                 } else if !matches!(st.git, GitState::Found(_)) {
                     Some("git not found".into())
                 } else if let Some(info) = &r.info {
-                    crate::fetch::skip_reason(r.has_remote(), &info.config.fetch_commands, info.config.problem.as_deref(), info.dubious.is_some(), true)
+                    crate::fetch::skip_reason(r.has_remote(), &info.config.fetch_commands, &info.config.fetch_settings, info.config.problem.as_deref(), info.dubious.is_some(), true)
                 } else {
                     Some("Still reading".into())
                 };

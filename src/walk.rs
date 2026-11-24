@@ -391,18 +391,43 @@ struct Job {
     inside: Option<PathBuf>,
 }
 
+/// How far a path a repo's own files name may be followed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Reach {
+    /// The window's: a path that may be on another machine is asked through the bounded probe
+    /// (UNC_WAIT, one question per server at a time); the person picked the roots.
+    #[default]
+    Ask,
+    /// The command line's (an agent may pick the roots, and a repo is anyone's): only this
+    /// machine. A path that may be elsewhere (`place` is not `Here`) is never opened or asked,
+    /// a `.git` that is a link is never followed, and config files are opened without following
+    /// a link (`gitconfig::read_capped_in`); the repo is `Kind::NotOpened` with the reason.
+    Here,
+}
+
 /// Walk `roots` in order. `cancel` stops it between folders.
 pub fn walk(roots: &[PathBuf], cancel: &AtomicBool, progress: &dyn Fn(&Progress)) -> Walked {
-    walk_with(roots, MAX_DEPTH, false, cancel, progress)
+    walk_with(roots, MAX_DEPTH, false, Reach::Ask, cancel, progress)
+}
+
+/// `walk` with a reach and a depth of its own (the command line: `Reach::Here`; depth 0 looks at
+/// the roots themselves only, so a path is never handed to git unless it is a repo's own folder).
+pub fn walk_in(roots: &[PathBuf], reach: Reach, max_depth: usize, cancel: &AtomicBool, progress: &dyn Fn(&Progress)) -> Walked {
+    walk_with(roots, max_depth.min(MAX_DEPTH), false, reach, cancel, progress)
 }
 
 /// Whether `root` holds a repo within `depth` levels (the first start's look at the usual
 /// folders): the walk stops at the first one.
 pub fn holds_a_repo(root: &Path, depth: usize) -> bool {
-    !walk_with(&[root.to_path_buf()], depth, true, &AtomicBool::new(false), &|_| {}).found.is_empty()
+    holds_a_repo_in(root, depth, Reach::Ask, &AtomicBool::new(false))
 }
 
-fn walk_with(roots: &[PathBuf], max_depth: usize, first_only: bool, cancel: &AtomicBool, progress: &dyn Fn(&Progress)) -> Walked {
+/// `holds_a_repo` with a reach, stopped by `cancel` (the command line's `roots --suggest`).
+pub fn holds_a_repo_in(root: &Path, depth: usize, reach: Reach, cancel: &AtomicBool) -> bool {
+    !walk_with(&[root.to_path_buf()], depth, true, reach, cancel, &|_| {}).found.is_empty()
+}
+
+fn walk_with(roots: &[PathBuf], max_depth: usize, first_only: bool, reach: Reach, cancel: &AtomicBool, progress: &dyn Fn(&Progress)) -> Walked {
     let mut w = Walked::default();
     let mut seen_ids: std::collections::HashSet<(u64, u128)> = Default::default();
     let mut seen_paths: std::collections::HashSet<String> = Default::default();
@@ -442,7 +467,7 @@ fn walk_with(roots: &[PathBuf], max_depth: usize, first_only: bool, cancel: &Ato
                 w.unreadable += 1;
                 w.first_unreadable.get_or_insert_with(|| format!("{}: {} (listed in part)", crate::text::shown_path(&job.path), error_text(l.error.unwrap_or(0))));
             }
-            let found = examine(&job.path, &l.items);
+            let found = examine_in(&job.path, &l.items, reach);
             let mut descend = true;
             let mut inside = job.inside.clone();
             if let Some((kind, gitdir, common)) = found {
@@ -506,7 +531,8 @@ fn walk_with(roots: &[PathBuf], max_depth: usize, first_only: bool, cancel: &Ato
             break;
         }
     }
-    if !w.cancelled {
+    // The command line's walk asked nothing off this machine, so nothing waits to be asked again.
+    if !w.cancelled && reach == Reach::Ask {
         reprobe(&mut w.found);
     }
     w
@@ -521,8 +547,17 @@ fn is_git_folder(items: &[Item]) -> bool {
 /// `.git` file (at most 4 KiB), `.git\HEAD`'s presence, a linked worktree's `commondir` and a
 /// bare candidate's `config`.
 pub fn examine(folder: &Path, items: &[Item]) -> Option<(Kind, Option<PathBuf>, Option<PathBuf>)> {
+    examine_in(folder, items, Reach::Ask)
+}
+
+/// `examine` with a reach: `Here` never follows a `.git` that is a link (file or folder) and
+/// never opens a path its `.git` file names off this machine.
+pub fn examine_in(folder: &Path, items: &[Item], reach: Reach) -> Option<(Kind, Option<PathBuf>, Option<PathBuf>)> {
     if let Some(dot) = items.iter().find(|i| i.is(".git")) {
         let gitdir = folder.join(".git");
+        if reach == Reach::Here && dot.link() {
+            return Some((Kind::NotOpened(crate::discover::Off::Link), None, None));
+        }
         if dot.dir() {
             return Some(match attributes(&gitdir.join("HEAD")) {
                 Ok(None) => (Kind::BrokenDir, Some(gitdir.clone()), Some(gitdir)),
@@ -531,11 +566,16 @@ pub fn examine(folder: &Path, items: &[Item]) -> Option<(Kind, Option<PathBuf>, 
                 _ => (Kind::Repo, Some(gitdir.clone()), Some(gitdir)),
             });
         }
-        return Some(git_file(folder, &gitdir));
+        return Some(git_file_in(folder, &gitdir, reach));
     }
     let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if (discover::bare_name(&name) && items.iter().any(|i| !i.dir() && i.is("HEAD"))) || is_git_folder(items) {
-        let config = crate::gitconfig::load(&[folder.join("config")], None);
+        let config = crate::gitconfig::load_in(&[folder.join("config")], None, reach);
+        // A git folder whose config (or an include) leads elsewhere: a row that says so, never
+        // a folder that silently is not there (the command line's reach only).
+        if let Some(off) = config.off {
+            return Some((Kind::NotOpened(off), None, None));
+        }
         if config.problem.is_none() && config.boolean("core", "bare") == Some(true) {
             return Some((Kind::Bare, Some(folder.to_path_buf()), Some(folder.to_path_buf())));
         }
@@ -696,6 +736,57 @@ fn link_on_the_way(full: &Path) -> Option<PathBuf> {
     None
 }
 
+/// The reparse tag of a junction (a mount point): it names a folder on a volume of this machine,
+/// never a share (a symbolic link may name one).
+const TAG_JUNCTION: u32 = 0xA000_0003;
+
+/// The reparse tag of the reparse point at `p`, read from the point itself (never followed).
+fn reparse_tag(p: &Path) -> Option<u32> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandleEx, OPEN_EXISTING};
+    let w = with_nul(&long(&units(p)));
+    // SAFETY: a NUL-terminated path; attributes only, the point itself; closed below.
+    let h = unsafe { CreateFileW(w.as_ptr(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, std::ptr::null_mut()) };
+    if h == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    // SAFETY: zeroed is valid for the struct; the open handle and its size (9: FileAttributeTagInfo).
+    let mut t: FILE_ATTRIBUTE_TAG_INFO = unsafe { std::mem::zeroed() };
+    let ok = unsafe { GetFileInformationByHandleEx(h, 9, (&mut t as *mut FILE_ATTRIBUTE_TAG_INFO).cast(), size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32) } != 0;
+    // SAFETY: opened above, closed once.
+    unsafe { CloseHandle(h) };
+    ok.then_some(t.ReparseTag)
+}
+
+/// The window's rule for a local path remote (REPOS-N-5, as before the command line): on this
+/// machine, a junction on the way allowed (`place` is `Here`, or its only doubt is links on the way
+/// and every one of them is a junction). A symbolic link, a share, a mapped or unknown drive or a
+/// device path is not.
+pub fn here_through_junctions(p: &Path) -> bool {
+    use std::path::Component;
+    match place(p) {
+        Place::Here => return true,
+        Place::Ask(k) if k.starts_with("link ") => {}
+        _ => return false,
+    }
+    let full = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut at = PathBuf::new();
+    for c in full.components() {
+        at.push(c.as_os_str());
+        if matches!(c, Component::Prefix(_) | Component::RootDir) {
+            continue;
+        }
+        match attributes(&at) {
+            Ok(None) => return true,
+            Ok(Some(a)) if a & ATTR_REPARSE == 0 => {}
+            // A junction, or a reparse point that names no other place (a cloud file's folder).
+            Ok(Some(_)) if reparse_tag(&at).is_some_and(|t| t == TAG_JUNCTION || !name_surrogate(t)) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
 /// Why a path the repo names is not opened now.
 #[derive(Debug, PartialEq, Eq)]
 pub enum NotNow {
@@ -703,12 +794,15 @@ pub enum NotNow {
     Device(String),
     /// Maybe another machine's, and it did not answer in time: Refresh asks again.
     Slow(String),
+    /// Not on this machine, under `Reach::Here`: never asked.
+    Off(crate::discover::Off),
 }
 
 impl std::fmt::Display for NotNow {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             NotNow::Device(w) | NotNow::Slow(w) => f.write_str(w),
+            NotNow::Off(o) => f.write_str(o.words()),
         }
     }
 }
@@ -752,9 +846,17 @@ fn bounded(server: &str, path: &Path, wait: Duration, probe: Probe) -> Option<Re
 /// `place`) not at all; maybe another machine's UNC_WAIT, one question per key at a time; a
 /// device path is never opened.
 pub fn unc_answers(path: &Path) -> Result<(), NotNow> {
+    answers(path, Reach::Ask)
+}
+
+/// `unc_answers` with a reach. `Here`: only a path on this machine (`Place::Here`) passes; any
+/// other is refused at once, nothing asked (`NotNow::Off`).
+pub fn answers(path: &Path, reach: Reach) -> Result<(), NotNow> {
     match place(path) {
         Place::Here => Ok(()),
+        Place::Device if reach == Reach::Here => Err(NotNow::Off(crate::discover::Off::Device)),
         Place::Device => Err(NotNow::Device(device_words(path))),
+        Place::Ask(_) if reach == Reach::Here => Err(NotNow::Off(crate::discover::Off::OffMachine)),
         Place::Ask(key) => {
             let (probe, wait) = unc_probe();
             match bounded(&key, path, wait, probe) {
@@ -767,15 +869,29 @@ pub fn unc_answers(path: &Path) -> Result<(), NotNow> {
 
 /// A `.git` file: where it points, and what that makes the folder.
 fn git_file(folder: &Path, file: &Path) -> (Kind, Option<PathBuf>, Option<PathBuf>) {
-    let bytes = match crate::gitconfig::read_capped(file, discover::GIT_FILE_MAX) {
+    git_file_in(folder, file, Reach::Ask)
+}
+
+/// `git_file` with a reach: `Here` opens the `.git` file without following a link and never asks
+/// a gitdir or common folder that may be on another machine.
+fn git_file_in(folder: &Path, file: &Path, reach: Reach) -> (Kind, Option<PathBuf>, Option<PathBuf>) {
+    let bytes = match crate::gitconfig::read_capped_in(file, discover::GIT_FILE_MAX, reach) {
         Ok(Some(b)) => b,
         Ok(None) => return (Kind::BrokenFile("it went while it was read".into()), None, None),
-        Err(e) => return (Kind::BrokenFile(e), None, None),
+        Err(crate::gitconfig::Unread::Off(off, _)) => return (Kind::NotOpened(off), None, None),
+        Err(crate::gitconfig::Unread::Failed(e)) => return (Kind::BrokenFile(e), None, None),
     };
     let gitdir = match discover::parse_git_file(&bytes, folder) {
         Ok(g) => g,
         Err(e) => return (Kind::BrokenFile(e), None, None),
     };
+    if reach == Reach::Here {
+        match place(&gitdir) {
+            Place::Here => {}
+            Place::Device => return (Kind::NotOpened(crate::discover::Off::Device), None, None),
+            Place::Ask(_) => return (Kind::NotOpened(crate::discover::Off::OffMachine), None, None),
+        }
+    }
     // A gitdir on another machine: a host that does not answer would hold the walk for the
     // network's own timeout (about 21 s), so it gets UNC_WAIT. No answer yet is not "broken": a
     // NAS waking its disks is slow, not gone (`reprobe` asks again at the end of the walk).
@@ -797,13 +913,18 @@ fn git_file(folder: &Path, file: &Path) -> (Kind, Option<PathBuf>, Option<PathBu
         Ok(_) => return (Kind::BrokenFile(format!("it points to {}, which is not there", crate::text::shown_path(&gitdir))), Some(gitdir), None),
         Err(e) => return (Kind::BrokenFile(format!("{}: {}", crate::text::shown_path(&gitdir), error_text(e))), Some(gitdir), None),
     }
-    if let Ok(Some(b)) = crate::gitconfig::read_capped(&gitdir.join("commondir"), 4096)
+    let commondir = crate::gitconfig::read_capped_in(&gitdir.join("commondir"), 4096, reach);
+    if let Err(crate::gitconfig::Unread::Off(off, _)) = &commondir {
+        return (Kind::NotOpened(*off), None, None);
+    }
+    if let Ok(Some(b)) = commondir
         && let Some(common) = discover::parse_commondir(&b, &gitdir)
     {
-        match unc_answers(&common) {
+        match answers(&common, reach) {
             Ok(()) => {}
             Err(e @ NotNow::Slow(_)) => return (Kind::Unchecked(format!("its common git folder {e}")), Some(gitdir), None),
             Err(e @ NotNow::Device(_)) => return (Kind::BrokenFile(format!("its common git folder {e}")), Some(gitdir), None),
+            Err(NotNow::Off(off)) => return (Kind::NotOpened(off), None, None),
         }
         let main = discover::owner_of(&common);
         return (Kind::Worktree { main }, Some(gitdir), Some(common));

@@ -114,3 +114,55 @@ pub fn fetched(common: &Path) -> Fetched {
         Err(e) => Fetched::Unknown(format!("FETCH_HEAD: {}", crate::walk::error_words(&e))),
     }
 }
+
+/// The most lock files `locks` names, and the most folders under `refs` it lists.
+pub const LOCKS_MAX: usize = 64;
+pub const LOCK_FOLDERS_MAX: usize = 200;
+
+/// The lock files git leaves while it works, or behind it when it is killed (`index.lock`,
+/// `packed-refs.lock`, `shallow.lock`, `refs/remotes/origin/main.lock` ...): every file named
+/// `*.lock` at the top of the repo's git folder and its common git folder, and under `refs` (at
+/// most `LOCK_FOLDERS_MAX` folders, no link followed), as git names them (`/`), each once, at most
+/// `LOCKS_MAX`; and whether there were more. Read only, by listings: nothing is opened, let alone
+/// removed (a lock can belong to a git that still runs).
+pub fn locks(gitdir: Option<&Path>, common: Option<&Path>) -> (Vec<String>, bool) {
+    let mut out: Vec<String> = Vec::new();
+    let mut more = false;
+    let mut add = |name: String, out: &mut Vec<String>| {
+        if out.contains(&name) {
+            return;
+        }
+        if out.len() >= LOCKS_MAX {
+            more = true;
+        } else {
+            out.push(name);
+        }
+    };
+    let list = |dir: &Path| crate::walk::list(&crate::walk::long(&crate::walk::units(dir)), &crate::walk::Mode::new(0)).items;
+    let is_lock = |i: &crate::walk::Item| !i.dir() && !i.link() && String::from_utf16_lossy(&i.name).to_ascii_lowercase().ends_with(".lock");
+    for dir in [gitdir, common].into_iter().flatten() {
+        for i in list(dir).iter().filter(|i| is_lock(i)) {
+            add(crate::text::clean_max(&String::from_utf16_lossy(&i.name), 200), &mut out);
+        }
+    }
+    if let Some(c) = common {
+        let mut queue = std::collections::VecDeque::from([(c.join("refs"), "refs".to_string())]);
+        let mut seen = 0;
+        while let Some((d, rel)) = queue.pop_front() {
+            seen += 1;
+            if seen > LOCK_FOLDERS_MAX {
+                more = true;
+                break;
+            }
+            for i in list(&d) {
+                let name = String::from_utf16_lossy(&i.name);
+                if i.dir() && !i.link() {
+                    queue.push_back((d.join(crate::host::path_from_wide(&i.name)), format!("{rel}/{name}")));
+                } else if is_lock(&i) {
+                    add(crate::text::clean_max(&format!("{rel}/{name}"), 200), &mut out);
+                }
+            }
+        }
+    }
+    (out, more)
+}
