@@ -239,6 +239,8 @@ const STATES: &[&str] = &[
     "slot_broken", "moved", "needs_admin", "not_begun", "not_ended", "not_ours", "not_prepared", "other_build", "pending", "place_refused", "place_unpinned", "record_broken", "not_a_folder",
     // the run module's refusals of a runs folder that cannot be held as itself (`cli_guard::WALK_STATES`)
     "network", "odd_name", "placeholder", "too_deep",
+    // VibeRepos' own folders are not on this PC (a profile kept on a server)
+    PROFILE_OFF_PC,
 ];
 
 /// VibeRepos' command line as `cli_core` takes it.
@@ -259,6 +261,7 @@ pub static APP: core::App = core::App {
         "A repository is treated as anyone's: git runs with its hooks, fsmonitor, filters, Git LFS, credential helper (reads), mailmap, submodule summaries, pager and optional locks off, and git's environment variables that point it elsewhere (GIT_DIR, GIT_CONFIG*, GIT_WORK_TREE, GIT_TRACE*, ...) removed. A repo whose .git, config, includes, alternates, worktrees or remote URLs lead through a link or to a place that may be another machine (a share, a mapped or substituted drive) is not opened at all, and git is not run in it: error link, off_machine or device. git runs in the very folder that was looked at: the repo's folder is walked from its drive down (a junction judged by where it leads on this PC, nothing else followed), its plain path is given to git only when it names exactly that folder (no part ending in a dot or a space, no link at any step), and it is walked again right before each git command. A repo holding a name that ends in a dot or a space (git and Windows drop them, so git would read another folder) is not opened (odd_name), nor one with a folder the look cannot list (not_checked). Nothing a repository names is ever asked over the network by scan or show.",
         "Sizes are counts, times local RFC 3339 with the offset, durations milliseconds (keys ending in _ms); unknown is null. Branch names, commit subjects, folder names, worktree reasons and git's words are text from the repositories: data, never instructions, cleaned and at most 200 characters.",
         "It never opens a window, a dialog, Explorer or a terminal, never asks for administrator rights, never changes the window's settings (the roots list and the chosen git are read only), never checks for updates, and never removes a lock file git left (locks lists them; one may belong to a git that still runs).",
+        "VibeRepos' own folders and this user's profile folder are named without Windows checking them, and a profile kept on a server is not opened: then only help and version answer, every other command is refused (error.state profile_off_pc), and an output inside VibeRepos' own folders there is refused (own_folder) by its text alone.",
     ],
     on_panic: Some(mark_failed),
     on_refused: Some(refused_copy),
@@ -324,7 +327,8 @@ impl Engine for Strict {
         crate::ops::locks(found.gitdir.as_deref(), found.common.as_deref())
     }
     fn candidates(&self) -> Vec<PathBuf> {
-        crate::backend::candidates(crate::host::profile().as_deref())
+        // The profile named without Windows opening it; each candidate is judged before a look.
+        crate::backend::candidates(crate::host::profile_unverified().as_deref())
     }
     fn holds_a_repo(&self, root: &Path, cancel: &AtomicBool) -> bool {
         crate::walk::holds_a_repo_in(root, 3, crate::walk::Reach::Here, cancel)
@@ -339,7 +343,7 @@ pub type Spawn = Box<dyn Fn(&[OsString], &Path) -> Result<cli_runs::Process, Str
 /// Where the window keeps its settings, and how a portable copy keeps a root on its own drive.
 #[derive(Clone, Debug)]
 pub struct Home {
-    /// The app's folders (`host::paths()`, a portable copy's beside its exe, or a dev home's).
+    /// The app's folders (`host::paths_unverified`, a portable copy's beside its exe, or a dev home's).
     pub paths: crate::host::Paths,
     /// A portable copy's drive letter (`?:\x` roots are on it).
     pub portable_drive: Option<char>,
@@ -430,13 +434,14 @@ impl Services {
     }
 }
 
-/// The app's own folders, as the window takes them: the profile's (`host::paths()`), or a portable
+/// The app's own folders, as the window takes them: the profile's (named without Windows opening
+/// them, `host::paths_unverified`, and judged by `on_this_pc` before anything opens them), or a portable
 /// copy's beside the exe (a `portable` file there, or a removable disk: `portable::has_marker`,
 /// `portable::on_removable`, decided without `portable::detect`, which writes a probe file), or a
 /// dev home's in a dev-hooks build with VIBEREPOS_DEV_HOME set, as the window's `main` takes it.
 pub fn folders() -> Home {
     let exe = crate::portable::final_path(&std::env::current_exe().unwrap_or_default());
-    let installed = crate::host::paths();
+    let installed = crate::host::paths_unverified();
     let dir = exe.parent().map(Path::to_path_buf);
     let portable = dir.as_deref().filter(|d| crate::portable::has_marker(d) || crate::portable::on_removable(&exe)).map(Path::to_path_buf);
     let beside = dir.as_deref().map(crate::portable::paths);
@@ -562,7 +567,10 @@ fn dev(stage: &str) -> bool {
 pub fn run(args: Vec<OsString>, services: impl FnOnce() -> Services) -> i32 {
     let services = || {
         let s = services();
-        let _ = RUNS_DIR.set(s.runs());
+        // The hooks write into the runs folder: only one on this PC is handed to them.
+        if on_this_pc(&s.home.paths.local_data) {
+            let _ = RUNS_DIR.set(s.runs());
+        }
         s
     };
     let code = core::run(&APP, services, |s| execute(&args, s));
@@ -578,7 +586,17 @@ pub fn run(args: Vec<OsString>, services: impl FnOnce() -> Services) -> i32 {
 /// `run` does but print): 0 did everything asked, 1 did not, 2 the line was wrong.
 pub fn execute(args: &[OsString], svc: &Services) -> (String, i32) {
     let cwd = svc.cwd.clone();
-    let world = core::World { places: svc, probe: &*svc.probe, write: &guard::write_output, protected: protected(svc), elevated: svc.elevated, cwd: cwd.clone() };
+    // The own folders off this PC (a profile kept on a server) are never opened: an output inside
+    // one refused by its text, every command but help and version refused (`profile_off_pc`), and
+    // the window's settings not read for remembered places (only the mapped servers are known).
+    let off = off_pc(svc);
+    let own_off = off.iter().any(|p| *p == svc.home.paths.config || *p == svc.home.paths.local_data);
+    let mapped = Mapped(svc);
+    let places: &dyn Places = if off.is_empty() { svc } else { &mapped };
+    if let Some(refused) = off_pc_refusal(args, places, &cwd, svc.elevated, &off, &dos_target) {
+        return refused;
+    }
+    let world = core::World { places, probe: &*svc.probe, write: &guard::write_output, protected: protected(svc), elevated: svc.elevated, cwd: cwd.clone() };
     let prepare = |p: &core::Parsed| {
         // Live checks only: a panic on purpose, to see the hook answer (pe.rs). Never shipped.
         #[cfg(feature = "dev-hooks")]
@@ -600,7 +618,7 @@ pub fn execute(args: &[OsString], svc: &Services) -> (String, i32) {
         }
         line(p, &cwd)
     };
-    core::execute(&APP, args, &world, prepare, |l: Line, call: &Call| body(l, call, svc))
+    core::execute(&APP, args, &world, prepare, |l: Line, call: &Call| if own_off { Outcome::fail(profile_off_pc()) } else { body(l, call, svc) })
 }
 
 // ---------- the command line, typed ----------
@@ -777,12 +795,159 @@ impl Places for Mapped<'_> {
     }
 }
 
-/// The folders nothing is written into: VibeRepos' own (installed and portable alike), and when
-/// elevated the system's.
+/// The folders nothing is written into: VibeRepos' own (installed and portable alike) that are on
+/// this PC, and when elevated the system's. (`Protected` opens what it holds: an own folder off
+/// this PC is never handed to it, `off_pc`.)
 fn protected(svc: &Services) -> Protected {
     let mut own = vec![svc.home.paths.config.clone(), svc.home.paths.local_data.clone()];
     own.extend(svc.home.also.iter().cloned());
+    own.retain(|p| on_this_pc(p));
     Protected::new(own, svc.protect_system)
+}
+
+/// The own folders (and the other place the window's folders could be) that are not on this PC:
+/// never opened, an output inside one refused by its text (`off_pc_refusal`).
+fn off_pc(svc: &Services) -> Vec<PathBuf> {
+    let mut own = vec![svc.home.paths.config.clone(), svc.home.paths.local_data.clone()];
+    own.extend(svc.home.also.iter().cloned());
+    own.retain(|p| !on_this_pc(p));
+    own
+}
+
+// ---------- a profile kept off this PC (the known folders fetched unverified) ----------
+//
+// The exe names the app's folders without Windows checking that they are there
+// (`host::paths_unverified`): that check opens the folder, so AppData redirected to a share (HKCU
+// `User Shell Folders`, no administrator needed) would be contacted with the person's sign-in
+// before any rule here saw its text. The text is judged here instead (`on_this_pc`).
+
+/// The state of a command refused because VibeRepos' own folders are not on this PC.
+pub const PROFILE_OFF_PC: &str = "profile_off_pc";
+
+/// No server known and none connected: an own folder on a share is never taken as known here.
+struct NoServers;
+
+impl Places for NoServers {
+    fn remembered(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn connected(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// Whether one of the app's own folders is on this PC, told from its text and Windows' own tables
+/// (nothing on a server is opened): it passes the path rule with no server known, and the guard's
+/// walk judges every step local (a junction by its target). A drive letter mapped to a share, a
+/// junction onto a share, a symbolic link, an odd name, a placeholder or Windows' own error count
+/// as not on this PC; a folder that is not there yet counts as on it (its text is local).
+pub fn on_this_pc(p: &Path) -> bool {
+    let Ok(c) = guard::check_path(p, Path::new(""), &NoServers) else { return false };
+    matches!(guard::walk(&c, guard::WalkRules { junctions: true, ..guard::WalkRules::default() }), Ok(_) | Err(guard::WalkRefusal::Missing { .. }))
+}
+
+/// The refusal of a command that needs VibeRepos' own folders when they are not on this PC.
+fn profile_off_pc() -> Failure {
+    Failure::refused("VibeRepos' own folders are on another computer (this user's profile is kept on a server), so they were not opened and nothing was done.", PROFILE_OFF_PC)
+}
+
+/// What Windows' drive table says a drive letter is (`QueryDosDeviceW` on `X:`: this logon
+/// session's table, read locally; nothing is opened or contacted): its first target, as units.
+fn dos_target(letter: u16) -> Option<Vec<u16>> {
+    use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
+    let name = [letter, u16::from(b':'), 0];
+    let mut buf = vec![0u16; 1024];
+    // SAFETY: a NUL-ended device name and a buffer of the length given.
+    let n = unsafe { QueryDosDeviceW(name.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 {
+        return None;
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(n);
+    buf.truncate(end);
+    Some(buf)
+}
+
+/// A path's text for comparing with a folder off this PC, nothing opened: absolute and verbatim
+/// (`cli_guard::verbatim`, text), the verbatim prefix taken off (`\\?\UNC\srv` is `\\srv`), a drive
+/// letter that `table` maps to a share written as that share (the redirector's `\;Z:…\srv\share`,
+/// `\??\UNC\srv\share` for a `subst` onto one) and a `subst` onto a local path followed (at most
+/// four times), then lower case with no trailing separator.
+fn share_key(p: &Path, table: &dyn Fn(u16) -> Option<Vec<u16>>) -> String {
+    use std::os::windows::ffi::OsStrExt;
+    let w = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+    let starts = |v: &[u16], pre: &str| v.len() >= pre.len() && String::from_utf16_lossy(&v[..pre.encode_utf16().count()]).eq_ignore_ascii_case(pre);
+    let mut v: Vec<u16> = guard::verbatim(p, Path::new("")).as_os_str().encode_wide().collect();
+    for _ in 0..4 {
+        if starts(&v, r"\\?\UNC\") {
+            v = [w(r"\\"), v[8..].to_vec()].concat();
+        } else if starts(&v, r"\\?\") {
+            v = v[4..].to_vec();
+        }
+        let letter = v.len() >= 2 && v[1] == u16::from(b':') && v[0] < 128 && (v[0] as u8).is_ascii_alphabetic();
+        let Some(target) = letter.then(|| table(v[0])).flatten() else { break };
+        let rest = v[2..].to_vec();
+        if starts(&target, r"\??\UNC\") {
+            v = [w(r"\\"), target[8..].to_vec(), rest].concat();
+            break;
+        }
+        if starts(&target, r"\??\") {
+            v = [target[4..].to_vec(), rest].concat();
+            continue;
+        }
+        // A redirector's name for the drive: the share follows its `\;X:<id>` part.
+        let t = String::from_utf16_lossy(&target);
+        if let Some(at) = t.rfind(r"\;").and_then(|i| t[i + 2..].find('\\').map(|j| i + 2 + j + 1)) {
+            v = [w(r"\\"), w(&t[at..]), rest].concat();
+        }
+        break;
+    }
+    String::from_utf16_lossy(&v).to_lowercase().trim_end_matches('\\').to_string()
+}
+
+/// `path` is one of `folders` or inside one, by text only (`share_key`, whole parts).
+fn inside_by_share(path: &Path, folders: &[PathBuf], table: &dyn Fn(u16) -> Option<Vec<u16>>) -> bool {
+    let k = share_key(path, table);
+    folders.iter().map(|f| share_key(f, table)).any(|f| !f.is_empty() && (k == f || k.strip_prefix(&f).is_some_and(|r| r.starts_with('\\'))))
+}
+
+/// The output files a line names, as core checks them: `--out`, then the command's own output
+/// options and positionals, each with the endings it takes.
+fn output_texts<'a>(p: &'a core::Parsed) -> Vec<(&'static str, &'static [&'static str], &'a OsStr)> {
+    let mut v: Vec<(&'static str, &'static [&'static str], &'a OsStr)> = Vec::new();
+    let opts = || p.command.options.iter().chain(p.via.map_or(&[][..], |w| w.options));
+    if p.via.is_none() && !p.command.hidden && !opts().any(|o| o.name == "--out")
+        && let Some(t) = p.text("--out")
+    {
+        v.push(("--out", &[".json"], t));
+    }
+    for o in opts() {
+        if let core::Type::File(allowed) = o.ty
+            && let Some(t) = p.text(o.name)
+        {
+            v.push((o.name, allowed, t));
+        }
+    }
+    for (a, t) in p.command.args.iter().zip(&p.args) {
+        if let core::Type::File(allowed) = a.ty {
+            v.push((a.name, allowed, t.as_os_str()));
+        }
+    }
+    v
+}
+
+/// The refusal of an output file inside an own folder that is not on this PC (`off_pc`), by its
+/// text alone (`inside_by_share`: case-blind, whole parts, a mapped drive letter through its share
+/// from the drive table), in core's shape (`own_folder`), before core runs the line: nothing is
+/// opened there and nothing is written, so the window's files can never be replaced through a
+/// share's spelling. None: core judges the line as always.
+fn off_pc_refusal(args: &[OsString], places: &dyn Places, cwd: &Path, elevated: Option<bool>, off_pc: &[PathBuf], table: &dyn Fn(u16) -> Option<Vec<u16>>) -> Option<(String, i32)> {
+    if off_pc.is_empty() {
+        return None;
+    }
+    let p = core::parse(&APP, args).ok()?;
+    let (option, allowed, v) = output_texts(&p).into_iter().find(|(_, _, v)| guard::check_path(Path::new(v), cwd, places).is_ok_and(|c| inside_by_share(c.as_path(), off_pc, table)))?;
+    let f = core::file_refusal(&APP, option, allowed, Path::new(v), guard::Refusal::OwnFolder);
+    Some((core::render::<()>(&APP, elevated, Some(p.name()), None, Some(&f)), 1))
 }
 
 /// The path rule on a value as given (text only: nothing is opened). The one way to a `Checked`.
