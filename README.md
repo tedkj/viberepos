@@ -55,33 +55,39 @@ end in `.json`, when its folder does not exist, when it would land in VibeRepos'
 |---|---|
 | `help` | Every command, option, default, example and result field |
 | `version` | The app, its version, the contract version (2) and `elevated` |
-| `scan [--root <folder>]... [--only dirty\|unpushed\|behind\|no-remote\|attention\|errors] [--name <text>] [--sort path\|last-commit\|fetched] [--limit 200] [--private]` | The window's table: every repo under the saved roots (or the folders given), with its branch, changes, stashes, ahead and behind, an operation half done, last commit and fetch, remote, lock files git left, and what `fetch` would do with it |
+| `scan [--root <folder>]... [--only dirty\|unpushed\|behind\|no-remote\|attention\|errors] [--name <text>] [--sort path\|last-commit\|fetched] [--limit 200] [--csv <file.csv>] [--private]` | The window's table: every repo under the saved roots (or the folders given), with its branch, changes, stashes, ahead and behind, an operation half done, last commit and fetch, remote, lock files git left, and what `fetch` would do with it; `--csv` also saves the window's Save CSV of the same rows |
 | `show <repo> [--private]` | One repo in detail: branches, worktrees, submodules, remotes, what its config switches on |
 | `roots [--suggest] [--private]` | The saved roots, read only; with `--suggest`, the usual folders that hold a repo |
-| `fetch [<repo>...] [--limit 200]` | `git fetch` for every repo under the saved roots, or the ones named: remote-tracking refs and new tags only; it deletes and overwrites nothing |
+| `fetch [<repo>...] [--limit 200]` | `git fetch` for every repo under the saved roots, or the ones named, as the window's Fetch all: remote-tracking refs and new tags, with your own prune settings kept; it overwrites no tag |
 | `start fetch ...`, `start scan ...`, `status <id>`, `stop <id>`, `runs` | The same in the background (one run at a time), its answer so far, ending it early, and the list |
 
-The command line reads only repositories whose own settings are on a known-harmless list: what
-`git init`, `git clone`, submodules, worktrees, Git LFS, husky, VS Code and the GitHub CLI write
-(format and checkout settings, remotes' URLs and refspecs, branches' upstreams, submodules' URLs,
-user name and email, signing choices but never a signing program, pull and push choices, colours;
-hooks, fsmonitor and the untracked cache only because every git call switches them off). A repo
-with any other setting in its own config, or in the config of a submodule or nested repo inside
-it, is left unread, with `error` `config_key` and the setting's name in `not_allowed` (an include:
-`config_include`; the other git folder in `not_allowed_in`); a repo that borrows objects from
-another store is left unread too (`alternates`). The window reads the rest.
+The command line reads a repository's own settings as the window does, whatever they hold (a
+second account's `core.sshCommand`, `lfs.url`, `http.postBuffer`, aliases): every git call
+switches the repo's hooks, fsmonitor, filters, Git LFS, pager and credential helper off. What a
+repository's config may not do is send git somewhere else: an include, `core.excludesFile` or
+`core.attributesFile` on a share or a device leaves the repo unread (`off_machine` or `device`,
+the key in `not_allowed`), and so does a `core.worktree` other than the repo's own folder
+(`elsewhere`); the same goes for the config of a submodule or nested repo inside it (that folder
+in `not_allowed_in`). A repo that borrows objects from another store is left unread too
+(`alternates`).
 
 A repository is treated as anyone's. git runs with the repo's hooks, fsmonitor, filters, Git LFS,
 mailmap, submodule summaries and pager off and the environment variables that point it elsewhere
 removed, and the git.exe is the one the window would use, never one a command names. A repo whose `.git`, config, includes,
-alternates, worktrees or remote URLs lead through a link or to a place that may be another machine
-(a share, a mapped or substituted drive) is not opened at all, and git is not run in it (`error`
-`off_machine`, `link` or `device`): `scan` and `show` never make Windows contact a machine a
-repository names. `fetch` reaches each repo's own remotes through your git, its SSH and your
-credential helper; nothing ever asks you (a repo that would need a sign-in or a host key answers
-`needs_window`), and a repo whose own config sets how a fetch reaches the network (a proxy, a URL
-rewrite, an http setting, a remote that is not https or ssh to a host or a repo folder on this PC
-reached without a link) or writes outside the remote-tracking refs is skipped (`network_settings`).
+alternates, worktrees or remote URLs lead through a symbolic link or to a place that may be another
+machine (a share, a mapped or substituted drive) is not opened at all, and git is not run in it
+(`error` `off_machine`, `link` or `device`): `scan` and `show` never make Windows contact a machine
+a repository names. A junction that leads to a folder on this PC is followed as the window follows
+it (a `.git` junction, a gitdir named through one, an include, a local remote): the place it leads
+to is looked at, and the junction must still lead there before each git command. `fetch` reaches
+each repo's own remotes as git opens them after your own `url.<base>.insteadOf` rewrites (git is
+asked first, without network), through your git, its SSH and your credential helper, plain http
+and git:// included (unencrypted, as in the window); nothing ever asks you (a repo that would need
+a sign-in or a host key answers `needs_window`). A repo whose own config sets how a fetch reaches
+the network (a proxy, a URL rewrite, an http setting, a share or remote helper as its URL) or
+writes outside the remote-tracking refs is skipped (`network_settings`), as the window's Fetch all
+skips it; one your own rewrite sends somewhere the command line never fetches is skipped
+(`rewritten_by_settings`).
 A repo whose working tree holds, at any depth, a nested `.git` file that does not read exactly
 `gitdir: <path>` (`git_file`) or names a place outside the repo, or whose `core.worktree` names
 another folder, is not opened (`elsewhere`). A working tree too big to look through first (100 000
@@ -160,8 +166,8 @@ A real run on scratch repos, trimmed where it says `...`:
 }
 ```
 
-It never commits, checks out, pulls, pushes, stashes, prunes or removes anything (lock files git
-left are listed, never removed), never adds or removes a root, never opens a window, a dialog,
+It never commits, checks out, pulls, pushes or stashes, prunes only what your own git prune
+settings name, never removes a lock file git left (they are listed), never adds or removes a root, never opens a window, a dialog,
 Explorer or a terminal, never asks for administrator rights and never checks for updates.
 `VibeRepos.exe` itself is unchanged, but for rules it now shares with the command line: Fetch all
 skips a repo whose own config redirects or reshapes the fetch (an http or URL-rewrite setting, a

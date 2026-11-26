@@ -685,12 +685,13 @@ pub fn examine(folder: &Path, items: &[Item]) -> Option<(Kind, Option<PathBuf>, 
     examine_in(folder, items, Reach::Ask)
 }
 
-/// `examine` with a reach: `Here` never follows a `.git` that is a link (file or folder) and
-/// never opens a path its `.git` file names off this machine.
+/// `examine` with a reach: `Here` follows a `.git` that is a link only when it is a junction onto a
+/// folder of this PC (LOOSEN row 13, as the window does; the read then holds the folder it leads
+/// to), and never opens a path its `.git` file names off this machine.
 pub fn examine_in(folder: &Path, items: &[Item], reach: Reach) -> Option<(Kind, Option<PathBuf>, Option<PathBuf>)> {
     if let Some(dot) = items.iter().find(|i| i.is(".git")) {
         let gitdir = folder.join(".git");
-        if reach == Reach::Here && dot.link() {
+        if reach == Reach::Here && dot.link() && !(dot.dir() && dot.tag == TAG_JUNCTION && here_through_junctions(&gitdir)) {
             return Some((Kind::NotOpened(crate::discover::Off::Link), None, None));
         }
         if dot.dir() {
@@ -984,13 +985,15 @@ pub fn unc_answers(path: &Path) -> Result<(), NotNow> {
     answers(path, Reach::Ask)
 }
 
-/// `unc_answers` with a reach. `Here`: only a path on this machine (`Place::Here`) passes; any
-/// other is refused at once, nothing asked (`NotNow::Off`).
+/// `unc_answers` with a reach. `Here`: only a path on this machine passes (`Place::Here`, or links
+/// on the way that are all junctions onto this PC: `here_through_junctions`, as the window takes a
+/// local remote); any other is refused at once, nothing asked (`NotNow::Off`).
 pub fn answers(path: &Path, reach: Reach) -> Result<(), NotNow> {
     match place(path) {
         Place::Here => Ok(()),
         Place::Device if reach == Reach::Here => Err(NotNow::Off(crate::discover::Off::Device)),
         Place::Device => Err(NotNow::Device(device_words(path))),
+        Place::Ask(_) if reach == Reach::Here && here_through_junctions(path) => Ok(()),
         Place::Ask(_) if reach == Reach::Here => Err(NotNow::Off(crate::discover::Off::OffMachine)),
         Place::Ask(key) => {
             let (probe, wait) = unc_probe();
@@ -1024,6 +1027,9 @@ fn git_file_in(folder: &Path, file: &Path, reach: Reach) -> (Kind, Option<PathBu
         match place(&gitdir) {
             Place::Here => {}
             Place::Device => return (Kind::NotOpened(crate::discover::Off::Device), None, None),
+            // Past junctions onto this PC: followed, as the window does (LOOSEN row 13); the
+            // command line's read holds the place they lead to (`read::hold_found`).
+            Place::Ask(_) if here_through_junctions(&gitdir) => {}
             Place::Ask(_) => return (Kind::NotOpened(crate::discover::Off::OffMachine), None, None),
         }
     }
@@ -1031,9 +1037,11 @@ fn git_file_in(folder: &Path, file: &Path, reach: Reach) -> (Kind, Option<PathBu
     // network's own timeout (about 21 s), so it gets UNC_WAIT. No answer yet is not "broken": a
     // NAS waking its disks is slow, not gone (`reprobe` asks again at the end of the walk).
     // Told by where the path leads (`place`), so a mapped drive or a link on the way is asked
-    // too, and a device path (`\\.\UNC\...`) is never opened (RIN4-1).
+    // too, and a device path (`\\.\UNC\...`) is never opened (RIN4-1). The command line's reach
+    // got here only for a place on this PC (above): asked directly.
     let attrs = match place(&gitdir) {
         Place::Here => attributes(&gitdir),
+        _ if reach == Reach::Here => attributes(&gitdir),
         Place::Device => return (Kind::BrokenFile(format!("it points to {}", device_words(&gitdir))), None, None),
         Place::Ask(key) => {
             let (probe, wait) = unc_probe();

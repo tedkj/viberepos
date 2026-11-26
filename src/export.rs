@@ -148,12 +148,19 @@ pub fn fields(r: &Row, v: &View, iso: &dyn Fn(i64) -> String) -> [String; 21] {
 
 /// The rows as CSV: BOM, header, one line per row, CRLF.
 pub fn csv(rows: &[&Row], v: &View, f: &CsvFormat, iso: &dyn Fn(i64) -> String) -> String {
+    csv_with(rows, v, f, iso, &|_| {})
+}
+
+/// `csv` with each row's fields passed through `edit` before they are written (the command line
+/// masks the account's folder in paths; the window passes them as they are).
+pub fn csv_with(rows: &[&Row], v: &View, f: &CsvFormat, iso: &dyn Fn(i64) -> String, edit: &dyn Fn(&mut [String; 21])) -> String {
     let mut out = String::with_capacity(256 + rows.len() * 256);
     out.push('\u{FEFF}');
     out.push_str(&HEADER.join(&f.sep));
     out.push_str("\r\n");
     for r in rows {
-        let fs = fields(r, v, iso);
+        let mut fs = fields(r, v, iso);
+        edit(&mut fs);
         let cells: Vec<String> = fs.iter().enumerate().map(|(i, x)| f.field(x, !matches!(i, 6..=9 | 11 | 13..=15))).collect();
         out.push_str(&cells.join(&f.sep));
         out.push_str("\r\n");

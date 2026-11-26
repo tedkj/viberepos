@@ -135,10 +135,6 @@ pub enum Off {
     /// The look at everything git could open (its working tree for nested `.git` entries, its git
     /// folder for links) reached its cap before it ended: not known to be safe, so not opened.
     TooBig,
-    /// A key in the repo's own config that is not on the command line's harmless list.
-    ConfigKey,
-    /// An `include.path` or `includeIf.<..>.path` in the repo's own config (never followed).
-    ConfigInclude,
     /// `objects\info\alternates` or `http-alternates` in a git folder (another object store).
     Alternates,
     /// A `.git` file (or a `commondir`/`gitdir` file) the command line cannot read strictly.
@@ -162,8 +158,6 @@ impl Off {
             Off::Device => "device",
             Off::Elsewhere => "elsewhere",
             Off::TooBig => "sweep_cap",
-            Off::ConfigKey => "config_key",
-            Off::ConfigInclude => "config_include",
             Off::Alternates => "alternates",
             Off::GitFile => "git_file",
             Off::OddName => "odd_name",
@@ -178,8 +172,6 @@ impl Off {
             Off::Device => "not opened: it names a device path",
             Off::Elsewhere => "not opened: git would read a folder outside this repo",
             Off::TooBig => "not opened: too many folders to look through first",
-            Off::ConfigKey => "not opened: its config holds a setting not on the harmless list",
-            Off::ConfigInclude => "not opened: its config includes another file",
             Off::Alternates => "not opened: it borrows objects from another store",
             Off::GitFile => "not opened: a .git file that cannot be read strictly",
             Off::OddName => "not opened: a name ending in a dot or a space, which git would read as another",

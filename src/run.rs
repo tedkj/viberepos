@@ -121,11 +121,17 @@ pub fn git_env(base: impl IntoIterator<Item = (OsString, OsString)>, ceiling: Op
 /// `config`).
 pub const LFS_OFF: [&str; 8] = ["-c", "filter.lfs.clean=", "-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false"];
 
-/// `git -C <repo> -c core.fsmonitor=false -c core.hooksPath=<none> -c core.untrackedCache=false -c status.submoduleSummary=false
-/// <LFS_OFF> <overrides> <command>`. `status.submoduleSummary` set in a repo's config would make
-/// status start `git submodule summary` inside a submodule (REPOS-R-6).
+/// `git -C <repo> -c core.unsetenvvars=PERL5LIB -c core.fsmonitor=false -c core.hooksPath=<none>
+/// -c core.untrackedCache=false -c status.submoduleSummary=false <LFS_OFF> <overrides> <command>`.
+/// `status.submoduleSummary` set in a repo's config would make status start `git submodule
+/// summary` inside a submodule (REPOS-R-6). `core.unsetenvvars` (Git for Windows: the variables
+/// it removes before it starts a child) pinned to Git for Windows' own default (REPOSP-N-1): a
+/// repo's config naming `GIT_CONFIG_PARAMETERS` there would strip every `-c` here from git's
+/// children (a `fetch --all` of two remotes, a status in a submodule), which then ran the repo's
+/// hooks and fsmonitor. The window's calls and the command line's alike; the critical ones also
+/// go through the environment (`override_env`).
 pub fn git_args(repo: &Path, hooks: &Path, overrides: &[String], command: &[&str]) -> Vec<OsString> {
-    let mut a: Vec<OsString> = vec!["-C".into(), repo.as_os_str().to_os_string(), "-c".into(), "core.fsmonitor=false".into(), "-c".into()];
+    let mut a: Vec<OsString> = vec!["-C".into(), repo.as_os_str().to_os_string(), "-c".into(), UNSETENVVARS.into(), "-c".into(), "core.fsmonitor=false".into(), "-c".into()];
     let mut h = OsString::from("core.hooksPath=");
     h.push(hooks.as_os_str());
     a.push(h);
@@ -134,6 +140,25 @@ pub fn git_args(repo: &Path, hooks: &Path, overrides: &[String], command: &[&str
     a.extend(overrides.iter().map(OsString::from));
     a.extend(command.iter().map(OsString::from));
     a
+}
+
+/// Git for Windows' own default for `core.unsetenvvars`, pinned on every call (`git_args`).
+pub const UNSETENVVARS: &str = "core.unsetenvvars=PERL5LIB";
+
+/// The overrides a child git must never lose, a second time through git's own environment config
+/// (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_VALUE_<n>`: command scope, as `-c`, read
+/// by git and every git it starts): hooks, fsmonitor and `core.unsetenvvars`. `-c` travels in
+/// `GIT_CONFIG_PARAMETERS`, these in other variables, so stripping one leaves the other (and the
+/// pinned `core.unsetenvvars` lets a repo strip neither). The user's own such variables are
+/// scrubbed first (`git_env`).
+pub fn override_env(hooks: &Path) -> Vec<(OsString, OsString)> {
+    let pairs: [(&str, OsString); 3] = [("core.hooksPath", hooks.as_os_str().to_os_string()), ("core.fsmonitor", "false".into()), ("core.unsetenvvars", "PERL5LIB".into())];
+    let mut e: Vec<(OsString, OsString)> = vec![("GIT_CONFIG_COUNT".into(), pairs.len().to_string().into())];
+    for (i, (k, v)) in pairs.into_iter().enumerate() {
+        e.push((format!("GIT_CONFIG_KEY_{i}").into(), k.into()));
+        e.push((format!("GIT_CONFIG_VALUE_{i}").into(), v));
+    }
+    e
 }
 
 /// One argument quoted the way the C runtime (and git for Windows) splits a command line.

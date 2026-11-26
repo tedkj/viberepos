@@ -264,6 +264,11 @@ pub struct Loaded {
     /// The problem is that a file or an include leads elsewhere and was not opened (the command
     /// line's reach, `walk::Reach::Here`, only).
     pub off: Option<crate::discover::Off>,
+    /// When `off` came from an include: its key (`include.path`, `includeIf.<condition>.path`).
+    pub off_key: Option<&'static str>,
+    /// The include files read (as the path that was opened): the command line holds them while
+    /// git runs (REPOSP-N-4).
+    pub included: Vec<PathBuf>,
 }
 
 /// `files` (the repo's `config`, then `config.worktree`) and what they include. A missing
@@ -272,8 +277,9 @@ pub fn load(files: &[PathBuf], home: Option<&Path>) -> Loaded {
     load_in(files, home, crate::walk::Reach::Ask)
 }
 
-/// `load` with a reach: `Here` opens every file without following a link and refuses an include
-/// that may be on another machine without asking it (`off` says which).
+/// `load` with a reach: `Here` opens every file without following a link (a junction onto this PC
+/// judged by where it leads) and refuses an include that may be on another machine without asking
+/// it (`off` says which).
 pub fn load_in(files: &[PathBuf], home: Option<&Path>, reach: crate::walk::Reach) -> Loaded {
     let mut out = Loaded::default();
     let mut read = 0u64;
@@ -400,6 +406,9 @@ fn load_file(path: &Path, home: Option<&Path>, depth: usize, reach: crate::walk:
         }
     };
     out.files += 1;
+    if depth > 0 {
+        out.included.push(path.to_path_buf());
+    }
     *read += bytes.len() as u64;
     if *read > MAX_TOTAL {
         out.problem = Some(format!("includes read more than {} KiB in all at {}", MAX_TOTAL / 1024, crate::text::shown_path(path)));
@@ -426,23 +435,21 @@ fn load_file(path: &Path, home: Option<&Path>, depth: usize, reach: crate::walk:
             out.problem = Some(format!("includes hold more than {MAX_ENTRIES} entries at {}", crate::text::shown_path(path)));
             break;
         }
-        // The command line's reach follows no include at all (REPOS default deny): the repo is
-        // not opened, the include named as data, nothing opened.
-        if reach == crate::walk::Reach::Here && include {
-            out.off = Some(crate::discover::Off::ConfigInclude);
-            out.problem = Some(if e.section == "include" { "include.path".into() } else { "includeIf.<condition>.path".into() });
-            break;
-        }
+        let key = if e.section == "include" { "include.path" } else { "includeIf.<condition>.path" };
         out.entries.push(e);
         if let Some(t) = target
             && let Some(p) = include_path(&t, path, home)
         {
             // An include that may be on another machine (by where it leads: a share, a
             // mapped drive, a link on the way) is asked the way a gitdir is; a device path
-            // is never opened (IN-VibeRepos-2, RIN4-1).
+            // is never opened (IN-VibeRepos-2, RIN4-1). The command line's reach follows one on
+            // this PC (a junction on the way judged by where it leads, the file read through the
+            // guard's walk) and never asks one elsewhere: the repo is then not opened, the
+            // include's key named as data.
             if let Err(e) = crate::walk::answers(&p, reach) {
                 if let crate::walk::NotNow::Off(off) = e {
                     out.off = Some(off);
+                    out.off_key = Some(key);
                 }
                 out.problem = Some(format!("an include: {e}"));
                 break;
@@ -513,6 +520,10 @@ impl Loaded {
                 ("core", false, "gitproxy") => "core.gitProxy",
                 ("core", false, "askpass") => "core.askPass",
                 ("core", false, "alternaterefscommand") => "core.alternateRefsCommand",
+                // Git for Windows: the variables removed before git starts a child; naming the
+                // ones that carry the overrides would hand the children the repo's own programs
+                // (REPOSP-N-1; every call pins it too: `run::UNSETENVVARS`).
+                ("core", false, "unsetenvvars") => "core.unsetenvvars",
                 ("credential", _, "helper") => "credential.helper",
                 ("remote", true, "uploadpack") => "remote.<name>.uploadpack",
                 ("remote", true, "vcs") => "remote.<name>.vcs",
@@ -577,12 +588,6 @@ impl Loaded {
             out.push("remote.<name> without url".into());
         }
         out
-    }
-
-    /// The remote URLs that are plain http or git:// (`UrlForm::Plain`): the window fetches them,
-    /// the command line does not (REPOS-N-5).
-    pub fn plain_urls(&self) -> bool {
-        self.entries.iter().any(|e| e.section == "remote" && e.sub.is_some() && e.key == "url" && matches!(url_form(e.value.as_deref().unwrap_or("")), UrlForm::Plain))
     }
 
     /// A partial clone (`extensions.partialClone`, or any `remote.<name>.promisor` true): a read
@@ -651,122 +656,13 @@ impl Loaded {
     }
 }
 
-/// The command line's harmless list (REPOS default deny): the only keys a repo's own config may
-/// hold for the command line to run git in it. Each is argued: none makes git open a path, run a
-/// program or reach a machine on a READ. Keys git and common tools write on `init`, `clone`,
-/// `submodule add`, `worktree add`, `git lfs` and editors' integrations; anything else (and any
-/// value outside the few listed below) leaves the repo unread with the key named. `core.worktree`
-/// is the caller's (`read::check_config_in`: only the repo's own folder). Section and key are
-/// lower case here, as `parse` keeps them; a subsection is anyone's text and never judged.
-pub fn allowed_key(e: &Entry) -> bool {
-    let raw = e.value.as_deref().unwrap_or("").trim();
-    let v = raw.to_ascii_lowercase();
-    let boolean = e.value.is_none() || matches!(v.as_str(), "" | "true" | "false" | "yes" | "no" | "on" | "off" | "1" | "0");
-    match (e.section.as_str(), e.sub.as_deref(), e.key.as_str()) {
-        // Git LFS's filter as `git lfs install --local` writes it, word for word: every read and
-        // fetch runs with these four switched off (`run::LFS_OFF`), so they start nothing. Any
-        // other filter, or another value, is off the list.
-        ("filter", Some("lfs"), "clean") => matches!(raw, "git-lfs clean -- %f"),
-        ("filter", Some("lfs"), "smudge") => matches!(raw, "git-lfs smudge -- %f" | "git-lfs smudge --skip -- %f"),
-        ("filter", Some("lfs"), "process") => matches!(raw, "git-lfs filter-process" | "git-lfs filter-process --skip"),
-        ("filter", Some("lfs"), "required") => boolean,
-        // Pruning on fetch, as a yes/no: no read uses it and the command line's fetch runs with
-        // --no-prune --no-prune-tags (`fetch::command`).
-        ("remote", Some(_), "prune" | "prunetags") | ("fetch", None, "prune" | "prunetags") => boolean,
-        // Safe ONLY because every git call the app makes overrides them (`run::git_args`:
-        // `core.hooksPath=<an empty folder>`, `core.fsmonitor=false`, `core.untrackedCache=false`;
-        // pinned by `read::tests::every_git_call_overrides_hooks_fsmonitor_and_the_untracked_cache`).
-        // husky writes `core.hooksPath=.husky/_` into most JS repos.
-        ("core", None, "hookspath" | "fsmonitor" | "untrackedcache") => true,
-        // NTFS and HFS path protection: only switched on (off would let a checkout write `.git`
-        // look-alikes; the reads write nothing, but off is not needed by anyone).
-        ("core", None, "protectntfs" | "protecthfs") => matches!(v.as_str(), "true" | "yes" | "on" | "1") || e.value.is_none(),
-        // Editors and the GitHub CLI: text they keep beside a remote or a branch (VS Code's merge
-        // base, gh's resolved repo and PR links); git never acts on it.
-        ("remote", Some(_), "gh-resolved") => true,
-        ("branch", Some(_), k) if k == "vscode-merge-base" || k.starts_with("github-pr-") => true,
-        // Where a push goes: no read and no fetch uses it.
-        ("branch", Some(_), "pushremote") | ("remote", None, "pushdefault") => true,
-        ("branch", None, "autosetupmerge") => matches!(v.as_str(), "true" | "false" | "always" | "inherit" | "simple"),
-        ("branch", None, "autosetuprebase") => matches!(v.as_str(), "never" | "local" | "remote" | "always"),
-        // Git LFS's lock check on push, as yes/no.
-        ("lfs", Some(_), "locksverify") => boolean,
-        // Housekeeping: whether and how git keeps the store tidy, by known words or a number. A
-        // fetch may start `git maintenance run --auto` (git's default too); it runs under the same
-        // `-c` overrides (git passes them on to the commands it starts).
-        ("maintenance", None, "auto") => boolean,
-        ("maintenance", None, "strategy") => matches!(v.as_str(), "none" | "incremental" | "gc" | "geometric"),
-        ("gc", None, "auto") => v.parse::<u64>().is_ok(),
-        ("core", None, "commitgraph") | ("feature", None, "manyfiles") | ("rerere", None, "enabled") => boolean,
-        ("index", None, "version") => v.parse::<u8>().is_ok(),
-        // Signing choices: whether commits and tags are signed, with which key and format. No read
-        // signs or verifies (`--no-show-signature`); NEVER the program (`gpg.program`,
-        // `gpg.<format>.program`) or `gpg.ssh.allowedSignersFile`: not on the list.
-        ("commit" | "tag", None, "gpgsign") => boolean,
-        ("user", None, "signingkey") => true,
-        ("gpg", None, "format") => matches!(v.as_str(), "openpgp" | "x509" | "ssh"),
-        // How diff finds renames and how merge fast-forwards: words only.
-        ("diff", None, "renames") => boolean || matches!(v.as_str(), "copies" | "copy"),
-        ("merge", None, "ff") => matches!(v.as_str(), "true" | "false" | "only"),
-        _ => allowed_plain(e, &v),
-    }
-}
-
-/// `allowed_key` for keys judged by name (and a few by a known word).
-fn allowed_plain(e: &Entry, v: &str) -> bool {
-    match (e.section.as_str(), e.sub.is_some(), e.key.as_str()) {
-        // Format and checkout settings git writes on init/clone or a user sets: they change how
-        // the index and working tree are compared, never what is opened. `worktree`: checked by
-        // the caller. `sparsecheckout`/`sparsecheckoutcone` read `info\sparse-checkout` inside the
-        // git folder (swept).
-        ("core", false, "repositoryformatversion" | "filemode" | "bare" | "logallrefupdates" | "symlinks" | "ignorecase" | "precomposeunicode" | "autocrlf" | "eol" | "safecrlf" | "longpaths" | "quotepath" | "fscache" | "preloadindex" | "worktree" | "sparsecheckout" | "sparsecheckoutcone") => true,
-        // The object format and the ref store (both inside the git folder), by their known words.
-        ("extensions", false, "objectformat") => matches!(v, "sha1" | "sha256"),
-        ("extensions", false, "refstorage") => matches!(v, "files" | "reftable"),
-        ("extensions", false, "worktreeconfig") => true,
-        // A remote's URL, refspec and push URL are text on a read (no read contacts a remote:
-        // GIT_NO_LAZY_FETCH, and promisor/partial-clone keys are not on this list); the fetch
-        // rule judges them for a fetch. `tagopt` only as git writes it.
-        ("remote", true, "url" | "fetch" | "pushurl") => true,
-        ("remote", true, "tagopt") => matches!(v, "--tags" | "--no-tags"),
-        // What a branch tracks and how it pulls; a description is text.
-        ("branch", true, "remote" | "merge" | "rebase" | "description") => true,
-        // Who commits: text, never output by the command line.
-        ("user", false, "name" | "email") => true,
-        // Submodules as `submodule add`/`clone --recurse-submodules` write them; `update` only as
-        // a word (a `!command` value runs a program).
-        ("submodule", true, "url" | "active") => true,
-        ("submodule", false, "active") => true,
-        ("submodule", true, "update") => matches!(v, "checkout" | "rebase" | "merge" | "none"),
-        // Pull and push choices, the default branch for a new repo: no read uses them.
-        ("pull", false, "rebase" | "ff") => true,
-        ("push", false, "default" | "autosetupremote") => true,
-        ("init", false, "defaultbranch") => true,
-        // Display choices of git's own tools: colours, hints, git gui's layout.
-        ("gui" | "color" | "advice", _, _) => true,
-        // Git LFS's own bookkeeping (no URL: `lfs.url` and `lfs.<url>.url` are not on the list).
-        ("lfs", false, "repositoryformatversion") => true,
-        ("lfs", true, "access") => matches!(v, "basic" | "none" | "private" | "negotiate"),
-        _ => false,
-    }
-}
-
-/// A key as the command line names it when it is not on the list: `section.key`, or
-/// `section.<name>.key` (a subsection is anyone's text: a URL with a token, a remote's name).
-pub fn key_name(e: &Entry) -> String {
-    match &e.sub {
-        Some(_) => format!("{}.<name>.{}", e.section, e.key),
-        None => format!("{}.{}", e.section, e.key),
-    }
-}
-
 /// What a remote URL is to a fetch that carries the user's stored sign-in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UrlForm {
     /// https, or ssh (`ssh://`, `user@host:path`) to a named host.
     Network,
     /// Plain http or git:// to a named host: no certificate, so a sign-in could be read on the
-    /// way. The window fetches it as it always has; the command line does not (REPOS-N-5).
+    /// way. Fetched all the same, by the window and the command line alike (help says so).
     Plain,
     /// A plain path or `file:///X:/...` with no host: fine only where it leads to this machine
     /// (judged by the caller with `walk::place`); the path as git would take it.
@@ -879,8 +775,9 @@ pub fn here_local(raw: &str) -> HereLocal {
 
 /// The one transport git may use for a remote URL the command line took (REPOS3-N-5, the net):
 /// `file` for a local path it took (`here_local`), `https` or `ssh` for a network URL
-/// (`UrlForm::Network`); None for anything the command line never fetches. Handed to git as
-/// `GIT_ALLOW_PROTOCOL`, so a text git reads otherwise cannot switch transports.
+/// (`UrlForm::Network`), `http` or `git` for plain http and git:// to a host (`UrlForm::Plain`,
+/// fetched as the window fetches them); None for anything the command line never fetches. Handed
+/// to git as `GIT_ALLOW_PROTOCOL`, so a text git reads otherwise cannot switch transports.
 pub fn here_protocol(raw: &str) -> Option<&'static str> {
     match here_local(raw) {
         HereLocal::Path(_) => Some("file"),
@@ -888,6 +785,8 @@ pub fn here_protocol(raw: &str) -> Option<&'static str> {
         HereLocal::NotLocal => match (url_form(raw), crate::remote::parse(raw.trim()).kind) {
             (UrlForm::Network, crate::remote::Kind::Https) => Some("https"),
             (UrlForm::Network, crate::remote::Kind::Ssh | crate::remote::Kind::Scp) => Some("ssh"),
+            (UrlForm::Plain, crate::remote::Kind::Http) => Some("http"),
+            (UrlForm::Plain, crate::remote::Kind::Git) => Some("git"),
             _ => None,
         },
     }

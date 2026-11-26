@@ -2,7 +2,7 @@
 //! --recurse-submodules=no` with gc, maintenance, the commit-graph write, hooks, fsmonitor,
 //! interactive credentials and the `ext::` transport switched off, the repo's filters switched
 //! off as for the reads, 120 s per repo. Never pull, merge, rebase, checkout or prune beyond the
-//! user's own `fetch.prune`. A repo whose own config names a program for fetch is not fetched;
+//! user's own `fetch.prune` (the window and the command line alike). A repo whose own config names a program for fetch is not fetched;
 //! that config is read again right before the fetch (what the read saw is a plan, not a fact).
 
 use crate::read::{Ctx, Failure};
@@ -120,24 +120,21 @@ pub fn code(stderr: &str) -> &'static str {
     }
 }
 
-/// The fetch's own command. The command line's adds `--no-prune --no-prune-tags`: whatever the
-/// repo's or the user's own config says, a fetch an agent starts deletes nothing (REPOS-N-3); it
-/// only adds to `refs/remotes/` and brings new tags (auto-follow never overwrites a tag). The
-/// window's keeps the user's own prune settings, as always.
-pub fn command(reach: crate::walk::Reach) -> Vec<&'static str> {
-    let mut c = vec!["fetch", "--all", "--recurse-submodules=no"];
-    if reach == crate::walk::Reach::Here {
-        c.extend(["--no-prune", "--no-prune-tags"]);
-    }
-    c
+/// The fetch's own command, the window's and the command line's alike: the person's own prune
+/// settings (`fetch.prune`, `remote.<name>.prune`) are kept (LOOSEN row 3). What a prune can touch
+/// stays confined to `refs/remotes/`: a repo whose config fetches into other refs or prunes tags
+/// is never fetched (`Loaded::fetch_settings`), and auto-follow never overwrites a tag.
+pub fn command() -> Vec<&'static str> {
+    vec!["fetch", "--all", "--recurse-submodules=no"]
 }
 
-/// Why the command line skips a fetch whose remotes git would rewrite (`as_judged`): the cli's
+/// Why the command line skips a fetch whose remotes git would open somewhere it never fetches
+/// once the person's own settings have rewritten them (`opened`): the cli's
 /// `rewritten_by_settings`.
-pub const REWRITTEN: &str = "the person's own git settings rewrite this remote (url.<base>.insteadOf): fetch it yourself";
+pub const REWRITTEN: &str = "the person's own git settings rewrite this remote to a place this command line does not fetch (url.<base>.insteadOf): fetch it yourself";
 
-/// The command line's net for one fetch (REPOS3-N-5): git may use exactly the transports the look
-/// judged the repo's remote URLs to need (`ConfigCheck::protocols`: `file`, `https`, `ssh`) and no
+/// The command line's net for one fetch (REPOS3-N-5): git may use exactly the transports the URLs
+/// it will open were judged to need (`opened`: `file`, `https`, `ssh`, `http`, `git`) and no
 /// other: `GIT_ALLOW_PROTOCOL` holds only those (git then refuses any other transport, a remote
 /// helper and `ext` included, before it starts anything), `protocol.allow=never` with
 /// `protocol.<each>.allow=always` says the same in config; and unless ssh was judged,
@@ -160,28 +157,64 @@ pub fn net(protocols: &[&str], no_ssh: &std::path::Path) -> (Vec<String>, Vec<(s
     (args, env)
 }
 
-/// Whether git, asked with no network (`git remote`, `git remote get-url --all` and `--push
-/// --all`, as reads), names exactly the remotes and URLs the look judged, byte for byte: the
-/// person's own global or system settings (`url.<base>.insteadOf`, `pushInsteadOf`, a remote of
-/// their own) can make git open another text than the one judged. A remote name that starts with
-/// `-` is never handed to git (false).
-pub fn as_judged(ctx: &Ctx, repo: &std::path::Path, config: &crate::read::ConfigCheck) -> bool {
+/// What a fetch will open (LOOSEN row 1): the transports, and the local repository folders.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Opened {
+    pub protocols: Vec<&'static str>,
+    pub local: Vec<std::path::PathBuf>,
+    /// The remotes git lists, in its order: the command line fetches each in a call of its own.
+    pub remotes: Vec<String>,
+}
+
+/// The command line's fetch of one remote (REPOSP-N-1): `fetch --all` makes git start a child
+/// `git fetch` per remote, and a child is where a repo's config could make the overrides go
+/// missing; one top-level call per remote, each with every override, starts none. `--append` after
+/// the first keeps every remote's lines in FETCH_HEAD, as `--all` does.
+pub fn one_remote(name: &str, first: bool) -> Vec<&str> {
+    let mut c = vec!["fetch", "--recurse-submodules=no"];
+    if !first {
+        c.push("--append");
+    }
+    c.push(name);
+    c
+}
+
+/// What git will really open for `fetch --all`, asked of git with no network (`git remote`, and
+/// `git remote get-url --all` per remote, which applies the person's own global or system
+/// `url.<base>.insteadOf` rewrites), each URL judged as the look judges a written one
+/// (`gitconfig::here_protocol`; a local path in a spelling git opens as written, a repo there
+/// passing the same look: `read::local_remote_ok`). The repo's own config cannot rewrite (any
+/// `url.*` there skips the fetch: `Loaded::fetch_settings`), so a rewrite here is the person's own
+/// and is followed as the window follows it. None: git could not say (`get-url` names no remote
+/// set only in the person's global or system config: measured with git 2.53), a remote name
+/// starts with `-` (never handed to git), or a URL is one the command line never fetches
+/// (`rewritten_by_settings`).
+pub fn opened(ctx: &Ctx, repo: &std::path::Path) -> Option<Opened> {
     let lines = |out: Vec<u8>| -> Option<Vec<String>> { String::from_utf8(out).ok().map(|s| s.lines().map(|l| l.trim_end_matches('\r').to_string()).filter(|l| !l.is_empty()).collect()) };
     let ask = |cmd: &[&str]| ctx.call(repo, &[], cmd, crate::run::READ_TIMEOUT, false).ok().and_then(lines);
-    let mut names: Vec<&str> = config.fetch_urls.iter().chain(&config.push_urls).map(|(n, _)| n.as_str()).collect();
-    names.sort_unstable();
-    names.dedup();
-    let Some(mut listed) = ask(&["remote"]) else { return false };
-    listed.sort_unstable();
-    if listed != names || names.iter().any(|n| n.starts_with('-')) {
-        return false;
+    let mut out = Opened::default();
+    for n in ask(&["remote"])? {
+        if n.starts_with('-') {
+            return None;
+        }
+        out.remotes.push(n.clone());
+        for url in ask(&["remote", "get-url", "--all", "--", &n])? {
+            let p = crate::gitconfig::here_protocol(&url)?;
+            if p == "file" {
+                let crate::gitconfig::HereLocal::Path(local) = crate::gitconfig::here_local(&url) else { return None };
+                if !crate::read::local_remote_ok(&local, ctx.home.as_deref()) {
+                    return None;
+                }
+                if !out.local.contains(&local) {
+                    out.local.push(local);
+                }
+            }
+            if !out.protocols.contains(&p) {
+                out.protocols.push(p);
+            }
+        }
     }
-    names.iter().all(|n| {
-        let of = |v: &[(String, String)]| v.iter().filter(|(m, _)| m == n).map(|(_, u)| u.clone()).collect::<Vec<String>>();
-        let (fetch, push) = (of(&config.fetch_urls), of(&config.push_urls));
-        let push = if push.is_empty() { fetch.clone() } else { push };
-        ask(&["remote", "get-url", "--all", "--", n]) == Some(fetch) && ask(&["remote", "get-url", "--push", "--all", "--", n]) == Some(push)
-    })
+    Some(out)
 }
 
 /// Fetch one repo (its common git folder). The config is checked again first (with the context's
@@ -205,6 +238,10 @@ pub fn fetch(ctx: &Ctx, found: &Found) -> Outcome {
     if let Some((off, _)) = &config.off {
         return Outcome::Skipped(off.words().into());
     }
+    // The include files the look read stay held while git runs (REPOSP-N-4).
+    if let Some(h) = &ctx.held {
+        h.hold_files(&config.included);
+    }
     // A working tree past the look's caps: its read judges the gitlinks the index names before
     // git runs on (REPOS-R-5); a fetch never goes where the read would not.
     if ctx.reach == crate::walk::Reach::Here && config.capped {
@@ -225,39 +262,59 @@ pub fn fetch(ctx: &Ctx, found: &Found) -> Outcome {
     let Some(mut overrides) = crate::gitconfig::filter_overrides(&config.filters) else {
         return Outcome::Skipped("its config names a filter that cannot be switched off; fetch it yourself".into());
     };
-    // The command line: the local path remotes the look took are held as well, proved again with
-    // the repo right before the fetch starts and kept held while it runs (REPOS3-N-1, N-4).
-    let with_remotes;
-    let ctx = if ctx.reach == crate::walk::Reach::Here && !config.local_remotes.is_empty() {
-        match crate::read::hold_found(given_ctx, given_found, &config.local_remotes) {
-            Ok(h) if h.1.path == found.path => {
-                with_remotes = h;
-                &with_remotes.0
-            }
-            Ok(_) => return Outcome::Skipped(crate::read::NOT_HELD.into()),
-            Err((off, _)) => return Outcome::Skipped(off.words().into()),
-        }
-    } else {
-        ctx
-    };
     let mut args: Vec<String> = FETCH_SWITCHES.iter().map(|s| s.to_string()).collect();
     args.append(&mut overrides);
-    // The command line: git itself says the remotes are exactly what the look judged (no
-    // `url.*.insteadOf` of the person's own settings rewrites them), then the net (REPOS3-N-5).
+    // The command line: git itself says what it will open, the person's own rewrites applied
+    // (`opened`); the local repository folders among them are held as well, proved again with the
+    // repo right before the fetch starts and kept held while it runs (REPOS3-N-1, N-4); then the
+    // net from exactly those transports (REPOS3-N-5).
+    let with_remotes;
     let netted;
+    let mut remotes: Option<Vec<String>> = None;
     let ctx = if ctx.reach == crate::walk::Reach::Here {
-        if !as_judged(ctx, &found.path, &config) {
-            return Outcome::Skipped(REWRITTEN.into());
-        }
-        let (net_args, net_env) = net(&config.protocols, &ctx.hooks.join("no-ssh.exe"));
+        let Some(o) = opened(ctx, &found.path) else { return Outcome::Skipped(REWRITTEN.into()) };
+        let ctx = if o.local.is_empty() {
+            ctx
+        } else {
+            match crate::read::hold_found(given_ctx, given_found, &o.local) {
+                Ok(h) if h.1.path == found.path => {
+                    with_remotes = h;
+                    if let Some(hh) = &with_remotes.0.held {
+                        hh.hold_files(&config.included);
+                    }
+                    &with_remotes.0
+                }
+                Ok(_) => return Outcome::Skipped(crate::read::NOT_HELD.into()),
+                Err((off, _)) => return Outcome::Skipped(off.words().into()),
+            }
+        };
+        let (net_args, net_env) = net(&o.protocols, &ctx.hooks.join("no-ssh.exe"));
         args.extend(net_args);
+        remotes = Some(o.remotes);
         netted = Ctx { fetch_env: net_env, ..ctx.clone() };
         &netted
     } else {
         ctx
     };
-    match ctx.call(&found.path, &args, &command(ctx.reach), crate::run::FETCH_TIMEOUT, true) {
-        Ok(_) => Outcome::Fetched,
+    // The window: `fetch --all`, as always. The command line: each remote in a top-level call of
+    // its own (`one_remote`): no child git, every override on each; every remote is tried, the
+    // first failure is the answer.
+    let result = match &remotes {
+        None => ctx.call(&found.path, &args, &command(), crate::run::FETCH_TIMEOUT, true).map(|_| ()),
+        Some(names) => {
+            let mut first_err = None;
+            for (i, n) in names.iter().enumerate() {
+                if let Err(f) = ctx.call(&found.path, &args, &one_remote(n, i == 0), crate::run::FETCH_TIMEOUT, true)
+                    && first_err.is_none()
+                {
+                    first_err = Some(f);
+                }
+            }
+            first_err.map_or(Ok(()), Err)
+        }
+    };
+    match result {
+        Ok(()) => Outcome::Fetched,
         Err(f) if f.short.starts_with("timed out") => {
             let gd = found.common.as_deref().map(crate::text::shown_path).unwrap_or_default();
             Outcome::Failed(Failure { short: format!("timed out; git may have left a .lock file in {gd}"), full: f.full })
