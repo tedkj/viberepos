@@ -78,7 +78,7 @@ pub struct ConfigCheck {
     /// submodules its index names are looked at first (REPOS-R-5).
     pub capped: bool,
     /// For a refusal found in another git folder than the repo's own (a submodule's in
-    /// `.git\modules`, a nested repo, a worktree record): that folder, as a path under the repo
+    /// `.git\modules`, a nested repo): that folder, as a path under the repo
     /// (REPOS-S-1). The parent is not opened either.
     pub inside: Option<String>,
     /// The command line's local path remotes it took as written (`gitconfig::here_local`, each a
@@ -95,9 +95,14 @@ pub struct ConfigCheck {
     pub protocols: Vec<&'static str>,
     /// The include files the look read (the command line holds them while git runs: REPOSP-N-4).
     pub included: Vec<PathBuf>,
-    /// The command line's: the person's own rewrites send a remote where the command line never
-    /// fetches (`fetch::opened` answered None): `fetch` skips it, `scan` says so (REPOSP-N-3).
-    pub rewritten: bool,
+    /// The command line's: what git would open for a fetch is something it never fetches
+    /// (`fetch::opened` answered `Unfetched`: the person's own rewrites send a remote elsewhere, or
+    /// a remote's name starts with `-`): `fetch` skips it, `scan` says so (REPOSP-N-3).
+    pub rewritten: Option<crate::fetch::Unfetched>,
+    /// The remotes the repo's own config sets to `skipFetchAll` (`remote.<name>.skipFetchAll`,
+    /// the last value as git takes it): the command line's per-remote fetch leaves them out, as
+    /// `fetch --all` does.
+    pub skip_fetch_all: Vec<String>,
 }
 
 impl ConfigCheck {
@@ -545,7 +550,7 @@ pub fn check_config_in(found: &Found, home: Option<&Path>, reach: crate::walk::R
             inside = look.inside;
         }
     }
-    ConfigCheck { filters: l.filters(), fetch_commands: l.fetch_commands(), fetch_settings, problem: l.problem.clone(), off, promisor: l.promisor(), refused: None, capped, inside, local_remotes, fetch_urls, push_urls, protocols, included: l.included.clone(), rewritten: false }
+    ConfigCheck { filters: l.filters(), fetch_commands: l.fetch_commands(), fetch_settings, problem: l.problem.clone(), off, promisor: l.promisor(), refused: None, capped, inside, local_remotes, fetch_urls, push_urls, protocols, included: l.included.clone(), rewritten: None, skip_fetch_all: l.skip_fetch_all() }
 }
 
 /// The repo's own config judged for places (`place_rules`): `core.worktree` must be the repo's
@@ -697,8 +702,8 @@ impl<'a> Scope<'a> {
     fn own(&self, d: &Path) -> bool {
         [self.found.gitdir.as_deref(), self.found.common.as_deref()].into_iter().flatten().any(|g| under(d, g) && under(g, d))
     }
-    /// Another git folder git may load the config of (a submodule's, a nested repo's, a worktree
-    /// record): its `config` and `config.worktree` read as the repo's own are (`load_in(Here)`:
+    /// Another git folder git may load the config of (a submodule's, a nested repo's): its
+    /// `config` and `config.worktree` read as the repo's own are (`load_in(Here)`:
     /// no link followed, an include only on this PC) and judged by the same place rules
     /// (REPOS-S-1). A refusal here refuses the parent, the folder named in `inside`.
     fn judge(&mut self, dir: &Path) -> Option<Refused> {
@@ -722,23 +727,13 @@ impl<'a> Scope<'a> {
         }
         r
     }
-    /// The git folders inside git folder `git` whose config git may load: each worktree record
-    /// (`worktrees\<id>`) and each git folder under `modules` (a folder holding a `HEAD` file, as
-    /// git tells one; its own `modules` and `worktrees` in turn). Each judged (`judge`).
+    /// The git folders inside git folder `git` whose config git may load for this repo: each git
+    /// folder under `modules` (a folder holding a `HEAD` file, as git tells one; its own `modules`
+    /// in turn), whose config a submodule's own git reads. Each judged (`judge`). A linked
+    /// worktree's record (`worktrees\<id>`) is not: git loads its `config.worktree` only when it
+    /// runs in that worktree, which is a row of its own (its record is its own git folder there,
+    /// `Scope::own`); its files are swept with the rest of the git folder all the same.
     fn judge_inside(&mut self, git: &Path) -> Option<Refused> {
-        let wt = git.join("worktrees");
-        let records = match self.list(&wt) {
-            Ok(i) => i,
-            Err(x) => return Some(x),
-        };
-        for i in records {
-            if i.dir()
-                && !i.link()
-                && let Some(x) = self.judge(&wt.join(crate::host::path_from_wide(&i.name)))
-            {
-                return Some(x);
-            }
-        }
         let mut queue = std::collections::VecDeque::from([git.join("modules")]);
         while let Some(d) = queue.pop_front() {
             let items = match self.list(&d) {
@@ -797,7 +792,10 @@ impl<'a> Scope<'a> {
         let p = p.as_path();
         if self.in_git(p) {
             // Swept with the repo's git folders already; another git folder there has its config
-            // judged (a submodule's gitdir in `.git\modules`).
+            // judged (a submodule's gitdir in `.git\modules`) whatever it holds: a folder reached
+            // through a `.git` file, a `gitdir` or a `commondir` is judged even without a HEAD,
+            // since a common folder needs none (`modules\y` with HEAD and `commondir` = `../x`:
+            // git running for `y` loads `x\config`, includes followed; measured with git 2.53).
             return self.judge(p).or_else(|| self.judge_inside(p));
         }
         if under(p, &self.found.path) {
@@ -859,7 +857,7 @@ fn sweep_git_folder(dir: &Path, s: &mut Sweep, scope: &mut Scope) -> Option<Refu
             }
         }
     }
-    // The git folders inside it (submodules' in `modules`, worktree records): configs judged.
+    // The git folders inside it (submodules' in `modules`): configs judged.
     scope.judge_inside(dir)
 }
 
@@ -1356,13 +1354,15 @@ pub fn read(ctx: &Ctx, found: &Found) -> Info {
             Err(f) => Err(f),
         }
     };
-    info.remotes = ctx.call(path, &overrides, &["remote", "-v"], t, false).and_then(|o| crate::refs::parse_remotes(&o).map_err(Failure::new));
+    let listed = ctx.call(path, &overrides, &crate::fetch::REMOTES, t, false);
+    info.remotes = listed.as_ref().map_err(Clone::clone).and_then(|o| crate::refs::parse_remotes(o).map_err(Failure::new));
     info.worktrees = if bare { Ok(Vec::new()) } else { ctx.call(path, &overrides, &["worktree", "list", "--porcelain", "-z"], t, false).and_then(|o| crate::refs::parse_worktrees(&o).map_err(Failure::new)) };
     // The command line: what `fetch` would make of the person's own rewrites, by the same
-    // judgement (`fetch::opened`, asked of git with no network), so `scan` says what `fetch` will
-    // do (REPOSP-N-3). Only for a repo with remotes the fetch rule does not skip already.
+    // judgement (`fetch::opened_from`, on the same `git remote -v` listing: no second git start),
+    // so `scan` says what `fetch` will do (REPOSP-N-3). Only for a repo with remotes the fetch
+    // rule does not skip already.
     if ctx.reach == crate::walk::Reach::Here && info.remotes.as_ref().is_ok_and(|r| !r.is_empty()) && info.config.fetch_commands.is_empty() && info.config.fetch_settings.is_empty() {
-        info.config.rewritten = crate::fetch::opened(ctx, path).is_none();
+        info.config.rewritten = listed.as_ref().ok().map_or(Err(crate::fetch::Unfetched::Rewritten), |o| crate::fetch::opened_from(ctx, o)).err();
     }
     info
 }

@@ -56,6 +56,11 @@ pub fn skip(has_remote: bool, fetch_commands: &[String], fetch_settings: &[Strin
     if let Some(p) = config_problem {
         return s("config_unchecked", format!("its config could not be checked ({}); fetch it yourself", crate::text::clean(p)));
     }
+    // A remote group (review H2), the window's Fetch all and the command line alike: a fetch of a
+    // remote by the group's name fetches the group's members instead, never listed nor judged.
+    if fetch_settings.iter().any(|f| f == crate::gitconfig::REMOTE_GROUP) {
+        return s("remote_group", "its config defines a remote group (remotes.<group>), whose members a fetch would reach unchecked; fetch it yourself".into());
+    }
     if !fetch_commands.is_empty() {
         return s("fetch_command", format!("its config sets a command for fetch ({}); fetch it yourself", fetch_commands.join(", ")));
     }
@@ -133,6 +138,37 @@ pub fn command() -> Vec<&'static str> {
 /// `rewritten_by_settings`.
 pub const REWRITTEN: &str = "the person's own git settings rewrite this remote to a place this command line does not fetch (url.<base>.insteadOf): fetch it yourself";
 
+/// Why the command line skips a fetch whose remotes include one named with a leading `-`: such a
+/// name is never handed to git (it would read it as an option): the cli's `dash_remote`.
+pub const DASH_NAME: &str = "a remote's name starts with -, which git would read as an option, so this command line never hands it to git: fetch it yourself";
+
+/// Why the command line does not fetch a repo once git has said what it would open (`opened`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unfetched {
+    /// A URL git would open is one the command line never fetches (after the person's own
+    /// rewrites), or git could not say: `rewritten_by_settings`.
+    Rewritten,
+    /// A remote's name starts with `-`: `dash_remote`.
+    DashName,
+}
+
+impl Unfetched {
+    /// The command line's code word.
+    pub fn code(self) -> &'static str {
+        match self {
+            Unfetched::Rewritten => "rewritten_by_settings",
+            Unfetched::DashName => "dash_remote",
+        }
+    }
+    /// The words a skipped fetch carries (`Outcome::Skipped`).
+    pub fn words(self) -> &'static str {
+        match self {
+            Unfetched::Rewritten => REWRITTEN,
+            Unfetched::DashName => DASH_NAME,
+        }
+    }
+}
+
 /// The command line's net for one fetch (REPOS3-N-5): git may use exactly the transports the URLs
 /// it will open were judged to need (`opened`: `file`, `https`, `ssh`, `http`, `git`) and no
 /// other: `GIT_ALLOW_PROTOCOL` holds only those (git then refuses any other transport, a remote
@@ -179,42 +215,77 @@ pub fn one_remote(name: &str, first: bool) -> Vec<&str> {
     c
 }
 
-/// What git will really open for `fetch --all`, asked of git with no network (`git remote`, and
-/// `git remote get-url --all` per remote, which applies the person's own global or system
-/// `url.<base>.insteadOf` rewrites), each URL judged as the look judges a written one
-/// (`gitconfig::here_protocol`; a local path in a spelling git opens as written, a repo there
-/// passing the same look: `read::local_remote_ok`). The repo's own config cannot rewrite (any
-/// `url.*` there skips the fetch: `Loaded::fetch_settings`), so a rewrite here is the person's own
-/// and is followed as the window follows it. None: git could not say (`get-url` names no remote
-/// set only in the person's global or system config: measured with git 2.53), a remote name
-/// starts with `-` (never handed to git), or a URL is one the command line never fetches
-/// (`rewritten_by_settings`).
-pub fn opened(ctx: &Ctx, repo: &std::path::Path) -> Option<Opened> {
-    let lines = |out: Vec<u8>| -> Option<Vec<String>> { String::from_utf8(out).ok().map(|s| s.lines().map(|l| l.trim_end_matches('\r').to_string()).filter(|l| !l.is_empty()).collect()) };
-    let ask = |cmd: &[&str]| ctx.call(repo, &[], cmd, crate::run::READ_TIMEOUT, false).ok().and_then(lines);
+/// What git will really open for `fetch --all`, asked of git with no network in one call (`git
+/// remote -v`, which applies the person's own global or system `url.<base>.insteadOf` rewrites to
+/// the URLs it lists, as `fetch` does): `opened_from` its listing.
+pub fn opened(ctx: &Ctx, repo: &std::path::Path) -> Result<Opened, Unfetched> {
+    let out = ctx.call(repo, &[], &REMOTES, crate::run::READ_TIMEOUT, false).map_err(|_| Unfetched::Rewritten)?;
+    opened_from(ctx, &out)
+}
+
+/// The one git command `opened` asks (and the read's own remote list: one listing serves both).
+pub const REMOTES: [&str; 2] = ["remote", "-v"];
+
+/// What git will really open, from `git remote -v`'s listing (`<name>\t<url> (fetch)` and
+/// `(push)` lines): each remote's fetch URL (the one `git fetch <remote>` opens: its first URL,
+/// rewritten) judged as the look judges a written one (`gitconfig::here_protocol`; a local path in
+/// a spelling git opens as written, a repo there passing the same look: `read::local_remote_ok`).
+/// The repo's own config cannot rewrite (any `url.*` there skips the fetch:
+/// `Loaded::fetch_settings`), so a rewrite here is the person's own and is followed as the window
+/// follows it; a remote set only in the person's global config is listed and judged the same way.
+/// `Rewritten`: the listing is not in git's shape (not UTF-8, a line without exactly one tab, a
+/// line that is neither a fetch nor a push line, a remote listed twice or with no fetch line), or
+/// a URL is one the command line never fetches. `DashName`: a remote's name starts with `-` (never
+/// handed to git). What the shape alone cannot tell: a URL holding a line break makes git write
+/// it over two lines, and the second can read as a remote of its own. Such a URL in the repo's own
+/// config never gets here (`gitconfig::url_form` refuses control characters, so its fetch is
+/// skipped first: `remote.<name>.url`, network_settings); one in the person's own global config
+/// is theirs, as everything there is.
+pub fn opened_from(ctx: &Ctx, listing: &[u8]) -> Result<Opened, Unfetched> {
+    let text = std::str::from_utf8(listing).map_err(|_| Unfetched::Rewritten)?;
     let mut out = Opened::default();
-    for n in ask(&["remote"])? {
-        if n.starts_with('-') {
-            return None;
+    let mut pushed: Vec<&str> = Vec::new();
+    for line in text.lines().map(|l| l.trim_end_matches('\r')).filter(|l| !l.is_empty()) {
+        // A name or URL holding a tab would make the line ambiguous: never guessed at.
+        let mut parts = line.split('\t');
+        let (Some(name), Some(rest), None) = (parts.next(), parts.next(), parts.next()) else { return Err(Unfetched::Rewritten) };
+        if name.is_empty() {
+            return Err(Unfetched::Rewritten);
         }
-        out.remotes.push(n.clone());
-        for url in ask(&["remote", "get-url", "--all", "--", &n])? {
-            let p = crate::gitconfig::here_protocol(&url)?;
-            if p == "file" {
-                let crate::gitconfig::HereLocal::Path(local) = crate::gitconfig::here_local(&url) else { return None };
-                if !crate::read::local_remote_ok(&local, ctx.home.as_deref()) {
-                    return None;
-                }
-                if !out.local.contains(&local) {
-                    out.local.push(local);
-                }
+        if name.starts_with('-') {
+            return Err(Unfetched::DashName);
+        }
+        // A partial clone's fetch line carries its filter after the marker (`refs::url_before`).
+        let Some(url) = crate::refs::url_before(rest, " (fetch)") else {
+            if crate::refs::url_before(rest, " (push)").is_none() {
+                return Err(Unfetched::Rewritten);
             }
-            if !out.protocols.contains(&p) {
-                out.protocols.push(p);
+            pushed.push(name);
+            continue;
+        };
+        if out.remotes.iter().any(|r| r == name) {
+            return Err(Unfetched::Rewritten);
+        }
+        out.remotes.push(name.to_string());
+        let p = crate::gitconfig::here_protocol(&url).ok_or(Unfetched::Rewritten)?;
+        if p == "file" {
+            let crate::gitconfig::HereLocal::Path(local) = crate::gitconfig::here_local(&url) else { return Err(Unfetched::Rewritten) };
+            if !crate::read::local_remote_ok(&local, ctx.home.as_deref()) {
+                return Err(Unfetched::Rewritten);
             }
+            if !out.local.contains(&local) {
+                out.local.push(local);
+            }
+        }
+        if !out.protocols.contains(&p) {
+            out.protocols.push(p);
         }
     }
-    Some(out)
+    // Every remote git lists has its fetch line (git writes one for each, an empty URL included).
+    if pushed.iter().any(|n| !out.remotes.iter().any(|r| r == n)) {
+        return Err(Unfetched::Rewritten);
+    }
+    Ok(out)
 }
 
 /// Fetch one repo (its common git folder). The config is checked again first (with the context's
@@ -272,7 +343,10 @@ pub fn fetch(ctx: &Ctx, found: &Found) -> Outcome {
     let netted;
     let mut remotes: Option<Vec<String>> = None;
     let ctx = if ctx.reach == crate::walk::Reach::Here {
-        let Some(o) = opened(ctx, &found.path) else { return Outcome::Skipped(REWRITTEN.into()) };
+        let o = match opened(ctx, &found.path) {
+            Ok(o) => o,
+            Err(u) => return Outcome::Skipped(u.words().into()),
+        };
         let ctx = if o.local.is_empty() {
             ctx
         } else {
@@ -290,7 +364,10 @@ pub fn fetch(ctx: &Ctx, found: &Found) -> Outcome {
         };
         let (net_args, net_env) = net(&o.protocols, &ctx.hooks.join("no-ssh.exe"));
         args.extend(net_args);
-        remotes = Some(o.remotes);
+        // `fetch --all` passes over a remote set to `remote.<name>.skipFetchAll` (the window's
+        // Fetch all, natively); the command line names each remote itself, so it leaves those out
+        // the same way, as the repo's own config sets them (`ConfigCheck::skip_fetch_all`).
+        remotes = Some(o.remotes.into_iter().filter(|n| !config.skip_fetch_all.contains(n)).collect());
         netted = Ctx { fetch_env: net_env, ..ctx.clone() };
         &netted
     } else {

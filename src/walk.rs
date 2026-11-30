@@ -318,17 +318,9 @@ fn parse(buf: &[u64], class: i32, out: &mut Listing) -> bool {
 // ---------- the command line's hold on a place (cli_guard's walk) ----------
 
 /// The path rule's places with no server at all: a share is never taken (the command line's
-/// reads of a repo's files, the folder git runs in, a git.exe candidate: B-Repos-1).
-pub struct NoServers;
-
-impl crate::cli_guard::Places for NoServers {
-    fn remembered(&self) -> Vec<String> {
-        Vec::new()
-    }
-    fn connected(&self) -> Vec<String> {
-        Vec::new()
-    }
-}
+/// reads of a repo's files, the folder git runs in, a git.exe candidate: B-Repos-1). The shared
+/// guard's own.
+pub use crate::cli_guard::NoServers;
 
 /// A walked verbatim path (`\\?\X:\...`, `cli_guard::Walked::as_path`) as the plain path a program
 /// that cannot take verbatim paths is given (`X:\...`). None for any other form (a volume reached

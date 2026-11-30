@@ -93,7 +93,7 @@ pub struct Remote {
 /// A line's URL before its marker (` (fetch)` or ` (push)`), with one ` [<filter>]` allowed
 /// after the marker: git 2.37+ writes a partial clone's fetch line as
 /// `origin\t<url> (fetch) [blob:none]` (FED5). None when the line has anything else after it.
-fn url_before(rest: &str, marker: &str) -> Option<String> {
+pub fn url_before(rest: &str, marker: &str) -> Option<String> {
     if let Some(url) = rest.strip_suffix(marker) {
         return Some(url.to_string());
     }

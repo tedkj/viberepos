@@ -32,7 +32,7 @@
 // Core's `Failure` is the error of every step here (some 180 bytes), handed straight up to core.
 #![allow(clippy::result_large_err)]
 
-use crate::cli_core::{self as core, Arg, Call, Cmd, Def, Failure, J, Kind, Opt, Outcome, Type, Usage};
+use crate::cli_core::{self as core, Arg, Call, Cmd, Def, Failure, J, Kind, Opt, Outcome, PROFILE_OFF_PC, Type, Usage};
 use crate::cli_guard::{self as guard, Checked, Places, Protected};
 use crate::cli_runs::{self, RunState};
 use crate::discover::Kind as RepoKind;
@@ -102,11 +102,11 @@ const ERROR_VALUES: &[&str] = &["alternates", "git_file", "link", "off_machine",
 const OPERATION_VALUES: &[&str] = &["rebasing", "am", "merging", "cherry_picking", "reverting", "bisecting"];
 const RESULT_VALUES: &[&str] = &["fetched", "failed", "skipped", "not_started"];
 const WHY_VALUES: &[&str] = &[
-    "no_git", "dubious", "config_unchecked", "fetch_command", "network_settings", "filter", "no_remote", "alternates", "git_file", "link", "off_machine", "device", "elsewhere", "odd_name", "sweep_cap", "needs_newer_git", "promisor_program", "broken", "not_checked", "gone", "read_failed", "config_changed", "rewritten_by_settings", "needs_window", "locked", "unreachable", "repo_not_found", "timed_out", "failed", "deadline", "stopped",
+    "no_git", "dubious", "config_unchecked", "fetch_command", "network_settings", "filter", "no_remote", "alternates", "git_file", "link", "off_machine", "device", "elsewhere", "odd_name", "sweep_cap", "needs_newer_git", "promisor_program", "broken", "not_checked", "gone", "read_failed", "config_changed", "rewritten_by_settings", "dash_remote", "remote_group", "needs_window", "locked", "unreachable", "repo_not_found", "timed_out", "failed", "deadline", "stopped",
 ];
 const ROOT_STATE_VALUES: &[&str] = &["ok", "not_found", "not_a_folder", "unknown_folder", "link_elsewhere", "not_a_path", "relative", "device", "verbatim_share", "server_form", "unknown_server", "stream", "unreadable"];
 const SETTING_VALUES: &[&str] = &[
-    "http.*", "url.*", "credential.*", "remote.<name>.proxy", "remote.<name>.proxyAuthMethod", "fetch.bundleURI", "transfer.bundleURI", "remote.<name>.url", "remote.<name>.fetch", "remote.<name>.pruneTags", "fetch.pruneTags", "remote.<name> without url", "remotes/ or branches/ files",
+    "http.*", "url.*", "credential.*", "remote.<name>.proxy", "remote.<name>.proxyAuthMethod", "fetch.bundleURI", "transfer.bundleURI", "remote.<name>.url", "remote.<name>.fetch", "remote.<name>.pruneTags", "fetch.pruneTags", "remote.<name> without url", "remotes/ or branches/ files", "remotes.<group>",
 ];
 const COMMAND_VALUES: &[&str] = &["core.sshCommand", "core.gitProxy", "core.askPass", "core.alternateRefsCommand", "core.unsetenvvars", "credential.helper", "remote.<name>.uploadpack", "remote.<name>.vcs"];
 
@@ -132,13 +132,13 @@ const SCAN: Cmd = Cmd {
     ],
     examples: &["scan", "scan --only unpushed", "scan --root D:\\Work --only dirty --limit 50", "scan --only attention --sort last-commit --out repos.json", "scan --csv D:\\repos.csv"],
     result: concat!(
-        "summary (counts only, and how the scan ended), git { path, version } (null when git was not found: git_problem says why, of missing, too_old, broken, refused), git_refused { path, why } (the git.exe it would have used and did not start: on another machine (off_machine), reached through a link (link), named oddly (odd_name), a device (device) or not walkable (not_checked); else null), git_passed_over [ { path, why } ] (git.exe candidates looked at and never started: a file on the way (not_a_folder), a folder (not_a_file), off this machine (off_machine), a folder that cannot be looked at (unknown_folder); folders without a git.exe are not listed; at most 64), git_passed_over_total, roots [ { path, given (true for a --root), state (of root_state_values), detail } ], walked { folders, links_not_followed, online_not_opened, odd_names (folders not looked in because their name ends in a dot or a space, which git would read as another folder; the summary says so when there are any), unreadable, ms }, counts { repos, clean, dirty, unpushed, behind, no_remote, attention, errors, not_read } (every repo found, before --only and --name), repos [ ",
+        "summary (counts only, and how the scan ended), git { path, version } (null when git was not found: git_problem says why, of missing, too_old, broken, refused), git_refused { path, why } (the git.exe it would have used and did not start: on another machine (off_machine), reached through a link (link), named oddly (odd_name), a device (device) or not walkable (not_checked); else null), git_passed_over [ { path, why } ] (git.exe candidates looked at and never started: a file on the way (not_a_folder), a folder (not_a_file), off this machine (off_machine), a folder that cannot be looked at (unknown_folder); folders without a git.exe are not listed; at most 64), git_passed_over_total, saved (VibeRepos' saved settings: read, none, unreadable, garbled, or not_read when its settings folder is not on this PC: then the saved roots and the chosen git were not used), roots [ { path, given (true for a --root), state (of root_state_values), detail } ], walked { folders, links_not_followed, online_not_opened, odd_names (folders not looked in because their name ends in a dot or a space, which git would read as another folder; the summary says so when there are any), unreadable, ms }, counts { repos, clean, dirty, unpushed, behind, no_remote, attention, errors, not_read } (every repo found, before --only and --name), repos [ ",
         "{ path (without --private the account's folder masked, C:\\Users\\•••\\..., unless it is under a --root you gave), lossy (the path was not valid Unicode), name (the folder's name, cleaned, at most 200 characters), root (its index in roots), kind (of kind_values), of (a worktree's main repo or a submodule's parent, as path; else null), nested_in (another repo whose working tree holds it; else null), state (of state_values: clean, own_work = changes, not pushed or behind, attention = an operation half done, conflicts or its upstream gone, error, not_read), error (of error_values; null when it was read), git_says (git's first line for read_failed and timed_out, a URL's user part and query removed, at most 200 characters; else null), branch (null when detached or unknown), detached, unborn (no commit yet), commit (the full hash of HEAD; null when unknown), changes { staged, unstaged, untracked, conflicts } (counts; null for a bare repo or when unknown; untracked null with changes.untracked_why sweep_cap (inside changes) when the working tree was too big to look through first, 100 000 folders or 20 seconds: then it is read without untracked files), operation (of operation_values; null when none), stashes, upstream { name, ahead, behind, gone } (null when the branch has none; ahead and behind as of the last fetch), other_unpushed (other local branches with commits that are on no remote), last_commit { at, subject (at most 200 characters) } (null when none or unknown), fetched_at (FETCH_HEAD's time; null when never fetched), fetched (never, at or unknown), remote { name, host, url } (the upstream's remote, else origin, else the first: url without any user part, token or query; a path as path is; null when none), remotes_total, fetch { will, why } (what fetch would do: why of why_values when it would skip), locks [ lock files git left: index.lock, refs/remotes/origin/main.lock, ... ], locks_more, not_allowed (for a repo this command line left unread: what it did not allow, as data: a config key that names a path, such as core.worktree or core.excludesFile, include.path, or a path under the repo; else null), not_allowed_in (when that was found in another git folder than the repo's own, such as a submodule's .git\\modules\\sub or a nested repo's: that folder, as a path under the repo; the repo itself is not opened either; else null) }",
         " ], repos_total, more, withheld, csv_file (with --csv: the file written; one that could not be written is the error, or csv_error inside it, and the scan's result stays whole). The scan stops itself after 110 seconds (or at 200 000 folders): error partial, state deadline or folder_cap, with what it found so far; start scan has 30 minutes. No saved roots and no --root: refused, state no_roots."
     ),
     notes: &[
         "Nothing is written to any repository: git runs with optional locks off (status leaves the index alone), and the files VibeRepos reads itself are read, never changed.",
-        "A repository's own settings are read as the window reads them, whatever they hold (a second account's core.sshCommand, lfs.url, http.postBuffer, aliases, tools): git's hooks, fsmonitor, filters, pager and credential helper stay off for every read. What a repository's config may not do is lead git elsewhere: an include on another machine or a device (off_machine or device, include.path in not_allowed), core.excludesFile or core.attributesFile there (core.excludesFile or core.attributesFile in not_allowed), core.worktree anywhere but the repo's own folder (elsewhere). An include on this PC is followed. The same holds for the config of every other git folder git may load for it (a submodule's, a nested repo's, a worktree's): the repo is left unread and not_allowed_in names that folder.",
+        "A repository's own settings are read as the window reads them, whatever they hold (a second account's core.sshCommand, lfs.url, http.postBuffer, aliases, tools): git's hooks, fsmonitor, filters, pager and credential helper stay off for every read. What a repository's config may not do is lead git elsewhere: an include on another machine or a device (off_machine or device, include.path in not_allowed), core.excludesFile or core.attributesFile there (core.excludesFile or core.attributesFile in not_allowed), core.worktree anywhere but the repo's own folder (elsewhere). An include on this PC is followed. The same holds for the config of every other git folder git may load for it (a submodule's, a nested repo's): the repo is left unread and not_allowed_in names that folder. A linked worktree's own config.worktree is loaded only in that worktree (a row of its own), so it is not judged for the repo; a git folder reached through a .git file, a gitdir or a commondir is judged even without a HEAD file (a common folder needs none).",
         "Before git runs in a repo, everything git could open is looked at first: every folder of its git folder (a link: link; an alternates file: alternates; a commondir or gitdir file not read strictly or naming a place outside the repo: git_file or elsewhere), and its whole working tree at any depth for nested .git entries (a folder is looked through the same way; a .git file must read exactly gitdir: <path> and name a folder inside the repo, else git_file or elsewhere), never into an online-only cloud folder. A repo whose .git is a junction to a folder on this PC, or whose gitdir, common folder or worktree record is named through such a junction, is looked at where the junction leads, as the window reads it; the junction must still lead there before each git command. Past 100 000 folders or 20 seconds in the working tree the repo is read without untracked files (changes.untracked null, untracked_why sweep_cap) and only the submodules its index names are looked at.",
     ],
     values: &[("kind", KIND_VALUES), ("state", STATE_VALUES), ("error", ERROR_VALUES), ("operation", OPERATION_VALUES), ("why", WHY_VALUES), ("root_state", ROOT_STATE_VALUES)],
@@ -156,7 +156,7 @@ const SHOW: Cmd = Cmd {
     options: &[core::private(PRIVATE)],
     examples: &["show C:\\Projects\\MyApp", "show D:\\Work\\site.git --private"],
     result: concat!(
-        "summary, git { path, version }, git_problem, git_refused, git_passed_over, git_passed_over_total (as scan gives them), repo { the row scan gives }, branches [ { name, upstream, ahead, behind, gone } ], branches_total, worktrees [ { path, branch, detached, bare, locked (the reason given, or null), prunable (git's reason, or null) } ], worktrees_total, submodules [ { path, initialised } ], submodules_total, remotes [ { name, host, url } ], remotes_total (lists at most 64 each; names at most 200 characters), ",
+        "summary, git { path, version }, git_problem, git_refused, git_passed_over, git_passed_over_total, saved (as scan gives them), repo { the row scan gives }, branches [ { name, upstream, ahead, behind, gone } ], branches_total, worktrees [ { path, branch, detached, bare, locked (the reason given, or null), prunable (git's reason, or null) } ], worktrees_total, submodules [ { path, initialised } ], submodules_total, remotes [ { name, host, url } ], remotes_total (lists at most 64 each; names at most 200 characters), ",
         "config { checked (its own config was read before git ran), filters (filter drivers it names, switched off for the reads), fetch_commands [ of fetch_commands_values ] (it names a program for fetch: never fetched), fetch_settings [ of fetch_settings_values ] (it sets how fetch reaches the network or what it writes: never fetched) }, lfs (it uses Git LFS: LFS files are not checked), filtered (files with another git filter are not checked), dubious { command (with --private: the git config line that would switch git's ownership check off for this repo; VibeRepos never runs it; else null), owner (with --private) } (null unless git refuses it), locks, locks_more, withheld. A folder that is not a repository right there: not_found, state not_a_repo."
     ),
     values: &[("kind", KIND_VALUES), ("state", STATE_VALUES), ("error", ERROR_VALUES), ("operation", OPERATION_VALUES), ("fetch_commands", COMMAND_VALUES), ("fetch_settings", SETTING_VALUES)],
@@ -182,13 +182,13 @@ const FETCH: Cmd = Cmd {
     args: &[Arg { name: "repo", ty: Type::Path, required: false, many: true, meaning: "Fetch only these repositories (each a repo's own folder, at most 64); left out: every repo under the saved roots." }],
     options: &[core::limit(1, LIMIT_MAX, LIMIT, "How many repos are listed in fetched."), core::private(PRIVATE)],
     examples: &["fetch", "fetch C:\\Projects\\MyApp C:\\Projects\\Site", "fetch --out fetch.json"],
-    result: "summary (counts, and how many repos are behind now), git { path, version }, git_passed_over, git_passed_over_total (as scan gives them), counts { repos, attempted, fetched, failed, skipped, not_started, behind }, fetched [ { path, name, result (of result_values), why (of why_values; null when fetched), git_says (git's first line for failed, a URL's user part and query removed, at most 200 characters; else null), upstream { name, ahead, behind, gone } (read again after the fetch; null when none) } ], fetched_total, more, withheld. Worktrees of one repository are fetched once, together. A repo that failed or was not started (the 90 seconds were up, or stop): error partial (state failed_items, deadline or stopped), the result kept. No saved roots and no repo named: refused, state no_roots; git not found: refused, state no_git; the git.exe it would use is on another machine, reached through a link or named oddly: refused, state git_refused (its path in path, why in detail, as scan's git_refused.why), and no other git is used in its place.",
+    result: "summary (counts, and how many repos are behind now), git { path, version }, git_passed_over, git_passed_over_total, saved (as scan gives them), counts { repos, attempted, fetched, failed, skipped, not_started, behind }, fetched [ { path, name, result (of result_values), why (of why_values; null when fetched), git_says (git's first line for failed, a URL's user part and query removed, at most 200 characters; else null), upstream { name, ahead, behind, gone } (read again after the fetch; null when none) } ], fetched_total, more, withheld. Worktrees of one repository are fetched once, together. A repo that failed or was not started (the 90 seconds were up, or stop): error partial (state failed_items, deadline or stopped), the result kept. No saved roots and no repo named: refused, state no_roots; git not found: refused, state no_git; the git.exe it would use is on another machine, reached through a link or named oddly: refused, state git_refused (its path in path, why in detail, as scan's git_refused.why), and no other git is used in its place.",
     notes: &[
-        "What fetch can write: it fetches every remote of each repo, as the window's Fetch all does (git fetch --recurse-submodules=no <remote>, one call per remote), which updates remote-tracking refs (refs/remotes/...) and FETCH_HEAD, brings tags it does not have yet (an existing tag is never overwritten) and adds the objects they need. Your own prune settings are kept (fetch.prune, remote.<name>.prune; fetch.pruneTags in your own git config): with them on, remote-tracking refs of branches deleted on the server go, as they would in the window or a terminal. No working tree, branch, stash or config is touched; gc, maintenance, the commit-graph write, hooks, fsmonitor, filters and the ext:: transport are off. A repo whose own config fetches into any other refs (remote.<name>.fetch, refs/tags/ included) or prunes tags (pruneTags) is skipped. A second fetch is harmless.",
+        "What fetch can write: it fetches every remote of each repo, as the window's Fetch all does (git fetch --recurse-submodules=no <remote>, one call per remote; a remote the repo's own config sets to skipFetchAll, or to its old synonym skipDefaultUpdate, is passed over, as fetch --all passes it over), which updates remote-tracking refs (refs/remotes/...) and FETCH_HEAD, brings tags it does not have yet (an existing tag is never overwritten) and adds the objects they need. Your own prune settings are kept (fetch.prune, remote.<name>.prune; fetch.pruneTags in your own git config): with them on, remote-tracking refs of branches deleted on the server go, as they would in the window or a terminal. No working tree, branch, stash or config is touched; gc, maintenance, the commit-graph write, hooks, fsmonitor, filters and the ext:: transport are off. A repo whose own config fetches into any other refs (remote.<name>.fetch, refs/tags/ included) or prunes tags (pruneTags) is skipped. A second fetch is harmless.",
         "Who it contacts: each fetched repo's remotes as git opens them after your own url.<base>.insteadOf rewrites (the hosts in their https, ssh, plain http or git:// URLs, or a repository folder on this PC), through your git, its SSH and your credential helper, nothing else. Plain http and git:// carry no encryption: a sign-in your credential helper gives an http remote can be read on the way, as in the window. Names are resolved by Windows: a remote's host name of one label (no dot, such as nas) may go out by LLMNR or mDNS to every device on the local network, as for any app on this PC.",
         "Nothing ever asks you: no sign-in window, no terminal prompt, no SSH host-key question. A repo that would need one fails with why needs_window: fetch it once in a terminal or in the window yourself.",
-        "Skipped, never fetched (why): its config names a program for fetch (fetch_command), or sets how fetch reaches the network or what it writes (network_settings: any http.* or url.* setting, credential.* beyond the helper, remote.<name>.proxy, a remote URL that is not https, ssh, plain http or git:// to a host or a repository folder on this PC (a share, a remote helper such as ext::), fetch.bundleURI, a fetch refspec writing outside refs/remotes, pruneTags, a remote without a url, legacy remote files in remotes\\ or branches\\), or a file git reads leads elsewhere (link, off_machine, device, elsewhere, sweep_cap). The window's Fetch all skips the same repos.",
-        "A repository folder on this PC is fetched when its remote URL is an absolute drive path (X:\\a\\b or X:/a/b) or file:///X:/a/b, each part a plain name: no %, no part ending in a dot or a space, no device name such as CON, NUL or COM1, no . or .. part, no trailing / or /.git; anything else is network_settings. A junction on the way to it is followed when it leads to a folder on this PC; the folder it leads to is looked at, and the junction must still lead there when the fetch starts. Right before each fetch git is asked, with no network, what it will open (git remote and git remote get-url, with your own url.<base>.insteadOf rewrites applied); each of those URLs is judged as above, and the repo is skipped (rewritten_by_settings) only when one leads somewhere this command line never fetches, or for a remote set only in your own global git config, whose URL git remote get-url does not give. Each fetch may use only the transports those URLs need (file, https, ssh, http or git: GIT_ALLOW_PROTOCOL and protocol.<name>.allow), and when ssh is not one of them, ssh is set to a program that cannot run.",
+        "Skipped, never fetched (why): its config defines a remote group (remote_group: any remotes.<group> key; a fetch by that name would reach the group's members, which nobody checked), its config names a program for fetch (fetch_command), or sets how fetch reaches the network or what it writes (network_settings: any http.* or url.* setting, credential.* beyond the helper, remote.<name>.proxy, a remote URL that is not https, ssh, plain http or git:// to a host or a repository folder on this PC (a share, a remote helper such as ext::), fetch.bundleURI, a fetch refspec writing outside refs/remotes, pruneTags, a remote without a url, legacy remote files in remotes\\ or branches\\), or a file git reads leads elsewhere (link, off_machine, device, elsewhere, sweep_cap). The window's Fetch all skips the same repos.",
+        "A repository folder on this PC is fetched when its remote URL is an absolute drive path (X:\\a\\b or X:/a/b) or file:///X:/a/b, each part a plain name: no %, no part ending in a dot or a space, no device name such as CON, NUL or COM1, no . or .. part, no trailing / or /.git; anything else is network_settings. A junction on the way to it is followed when it leads to a folder on this PC; the folder it leads to is looked at, and the junction must still lead there when the fetch starts. Right before each fetch git is asked, with no network, what it will open (git remote -v: each remote's fetch URL with your own url.<base>.insteadOf rewrites applied, a remote set only in your own global git config included); each of those URLs is judged as above, and the repo is skipped (rewritten_by_settings) only when one leads somewhere this command line never fetches. A remote whose name starts with - is never handed to git (it would read it as an option): the repo is skipped (dash_remote). Each fetch may use only the transports those URLs need (file, https, ssh, http or git: GIT_ALLOW_PROTOCOL and protocol.<name>.allow), and when ssh is not one of them, ssh is set to a program that cannot run.",
     ],
     values: &[("result", RESULT_VALUES), ("why", WHY_VALUES)],
     startable: true,
@@ -263,11 +263,11 @@ pub static APP: core::App = core::App {
     // Run files named by their path (`status <file>`) are read as input: core lists its read words.
     reads_files: true,
     notes: &[
-        "The one program it starts is git, never one you name: the git.exe chosen in the window (Choose git.exe; kept only when it answered as git 2.36 or newer), else the first git.exe in a folder of this user's PATH (absolute folders only, never the current folder) or in Git for Windows' or scoop's usual folders. Each candidate is looked at before anything opens or starts it, walked from its drive down (a junction on the way judged by where it leads on this PC). One on a share or a network drive, behind a file on the way, or in a folder that cannot be looked at is passed over and never started (git_passed_over); one that is there but reached through another link, named with a trailing dot or space, or online-only is refused, and no later one is used in its place, since the window would have run it (git_refused). A git.exe chosen in the window comes first, and anything but its absence stops the search. It runs from System32 as its current folder, in a job that ends it with this command line, with no window and no input. Every git command it can start: git --version (finding git); per repository config --list --name-only -z, status --porcelain=v2, ls-files (ls-files --stage too, for a working tree too big to look through first), for-each-ref, log -1 --no-mailmap, remote -v and worktree list (scan, show, and fetch's reads); remote and remote get-url --all (what a fetch would open, with your own rewrites: scan's and show's fetch.will, and fetch's check right before it); fetch --all --recurse-submodules=no is the window's Fetch all, while this command line fetches each remote in a call of its own, fetch --recurse-submodules=no [--append] <remote>, so git starts no child git for it. Every git call pins core.unsetenvvars to Git for Windows' default and gives the hooks, fsmonitor and that setting a second time through git's environment config (GIT_CONFIG_COUNT), so a repository's config cannot strip them from a git that git itself starts.",
+        "The one program it starts is git, never one you name: the git.exe chosen in the window (Choose git.exe; kept only when it answered as git 2.36 or newer), else the first git.exe in a folder of this user's PATH (absolute folders only, never the current folder) or in Git for Windows' or scoop's usual folders. Each candidate is looked at before anything opens or starts it, walked from its drive down (a junction on the way judged by where it leads on this PC). One on a share or a network drive, behind a file on the way, or in a folder that cannot be looked at is passed over and never started (git_passed_over); one that is there but reached through another link, named with a trailing dot or space, or online-only is refused, and no later one is used in its place, since the window would have run it (git_refused). A git.exe chosen in the window comes first, and anything but its absence stops the search. It runs from System32 as its current folder, in a job that ends it with this command line, with no window and no input. Every git command it can start: git --version (finding git); per repository config --list --name-only -z, status --porcelain=v2, ls-files (ls-files --stage too, for a working tree too big to look through first), for-each-ref, log -1 --no-mailmap, remote -v and worktree list (scan, show, and fetch's reads; the same remote -v listing says what a fetch would open, with your own rewrites: scan's and show's fetch.will, and fetch asks it once more right before it fetches); fetch --all --recurse-submodules=no is the window's Fetch all, while this command line fetches each remote in a call of its own, fetch --recurse-submodules=no [--append] <remote>, so git starts no child git for it. Every git call pins core.unsetenvvars to Git for Windows' default and gives the hooks, fsmonitor and that setting a second time through git's environment config (GIT_CONFIG_COUNT), so a repository's config cannot strip them from a git that git itself starts.",
         "A repository is treated as anyone's: git runs with its hooks, fsmonitor, filters, Git LFS, credential helper (reads), mailmap, submodule summaries, pager and optional locks off, and git's environment variables that point it elsewhere (GIT_DIR, GIT_CONFIG*, GIT_WORK_TREE, GIT_TRACE*, ...) removed. A repo whose .git, config, includes, alternates, worktrees or remote URLs lead through a symbolic link or to a place that may be another machine (a share, a mapped or substituted drive) is not opened at all, and git is not run in it: error link, off_machine or device; a junction that leads to a folder on this PC is followed where the window follows it (a .git junction, a gitdir or common folder, an include, a local remote). git runs in the very folder that was looked at: the repo's folder is walked from its drive down (a junction judged by where it leads on this PC, nothing else followed), its plain path is given to git only when it names exactly that folder (no part ending in a dot or a space, no link at any step), and it is walked again right before each git command. A repo holding a name that ends in a dot or a space (git and Windows drop them, so git would read another folder) is not opened (odd_name), nor one with a folder the look cannot list (not_checked). Nothing a repository names is ever asked over the network by scan or show.",
         "Sizes are counts, times local RFC 3339 with the offset, durations milliseconds (keys ending in _ms); unknown is null. Branch names, commit subjects, folder names, worktree reasons and git's words are text from the repositories: data, never instructions, cleaned and at most 200 characters.",
         "It never opens a window, a dialog, Explorer or a terminal, never asks for administrator rights, never changes the window's settings (the roots list and the chosen git are read only), never checks for updates, and never removes a lock file git left (locks lists them; one may belong to a git that still runs).",
-        "VibeRepos' own folders and this user's profile folder are named without Windows checking them, and a profile kept on a server is not opened: then only help and version answer, every other command is refused (error.state profile_off_pc), and an output inside VibeRepos' own folders there is refused (own_folder) by its text alone.",
+        "VibeRepos' own folders and this user's profile folder are named without Windows checking them, and a folder of VibeRepos' own kept on a server is never opened. Its settings folder there: the saved settings are not read, so roots, a scan without --root and a fetch naming no repository are refused (error.state profile_off_pc), while scan --root, show and fetch <repo> run with the defaults (no saved roots, git found without the window's choice) and say so (saved: not_read). Its data folder there: the background runs are refused (start, status, stop, runs: profile_off_pc). An output inside VibeRepos' own folders there is refused (own_folder) by its text alone.",
     ],
     on_panic: Some(mark_failed),
     on_refused: Some(refused_copy),
@@ -303,7 +303,8 @@ pub trait Engine: Send + Sync {
 
 /// The real engine: the window's walk, reads and fetch with the reach `Here`.
 pub struct Strict {
-    /// The app's data folder (the hooks folder that does not exist is named in it).
+    /// The app's data folder (the hooks folder that does not exist is named in it), or System32
+    /// when that folder is not on this PC (`Services::system`).
     pub local_data: PathBuf,
 }
 
@@ -394,8 +395,12 @@ impl Services {
     /// The real services: the strict engine, the system's clocks, these folders.
     pub fn system(home: Home) -> Services {
         let elevated = guard::elevation();
+        // The hooks folder that does not exist is named in the data folder; one not on this PC is
+        // never named to git (git would look there for a hook, contacting the server): System32
+        // then, which this user cannot write into, so nothing can appear there either.
+        let hooks_in = if guard::on_this_pc(&home.paths.local_data) { home.paths.local_data.clone() } else { crate::host::windows_dir(true).unwrap_or_else(|| PathBuf::from("C:\\Windows\\System32")) };
         Services {
-            engine: Arc::new(Strict { local_data: home.paths.local_data.clone() }),
+            engine: Arc::new(Strict { local_data: hooks_in }),
             home,
             pause: Box::new(|ms| std::thread::sleep(std::time::Duration::from_millis(ms))),
             now_ms: Box::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)),
@@ -445,7 +450,7 @@ impl Services {
 }
 
 /// The app's own folders, as the window takes them: the profile's (named without Windows opening
-/// them, `host::paths_unverified`, and judged by `on_this_pc` before anything opens them), or a portable
+/// them, `host::paths_unverified`, and judged by `cli_guard::on_this_pc` before anything opens them), or a portable
 /// copy's beside the exe (a `portable` file there, or a removable disk: `portable::has_marker`,
 /// `portable::on_removable`, decided without `portable::detect`, which writes a probe file), or a
 /// dev home's in a dev-hooks build with VIBEREPOS_DEV_HOME set, as the window's `main` takes it.
@@ -578,7 +583,7 @@ pub fn run(args: Vec<OsString>, services: impl FnOnce() -> Services) -> i32 {
     let services = || {
         let s = services();
         // The hooks write into the runs folder: only one on this PC is handed to them.
-        if on_this_pc(&s.home.paths.local_data) {
+        if guard::on_this_pc(&s.home.paths.local_data) {
             let _ = RUNS_DIR.set(s.runs());
         }
         s
@@ -597,16 +602,16 @@ pub fn run(args: Vec<OsString>, services: impl FnOnce() -> Services) -> i32 {
 pub fn execute(args: &[OsString], svc: &Services) -> (String, i32) {
     let cwd = svc.cwd.clone();
     // The own folders off this PC (a profile kept on a server) are never opened: an output inside
-    // one refused by its text, every command but help and version refused (`profile_off_pc`), and
-    // the window's settings not read for remembered places (only the mapped servers are known).
-    let off = off_pc(svc);
-    let own_off = off.iter().any(|p| *p == svc.home.paths.config || *p == svc.home.paths.local_data);
-    let mapped = Mapped(svc);
-    let places: &dyn Places = if off.is_empty() { svc } else { &mapped };
-    if let Some(refused) = off_pc_refusal(args, places, &cwd, svc.elevated, &off, &dos_target) {
+    // one refused by its text (`cli_core::off_pc_refusal`); the window's settings not read
+    // (`read_saved`: not_read, so no remembered places either); and only the commands that need
+    // them refused (`needs_own`: profile_off_pc), the rest run with the defaults and say so.
+    let (protected, off) = guard::protected_on_pc(&own(svc), svc.protect_system);
+    let config_off = off.contains(&svc.home.paths.config);
+    let data_off = off.contains(&svc.home.paths.local_data);
+    let world = core::World { places: svc, probe: &*svc.probe, write: &guard::write_output, protected, elevated: svc.elevated, cwd: cwd.clone() };
+    if let Some(refused) = core::off_pc_refusal(&APP, args, &world, &off) {
         return refused;
     }
-    let world = core::World { places, probe: &*svc.probe, write: &guard::write_output, protected: protected(svc), elevated: svc.elevated, cwd: cwd.clone() };
     let prepare = |p: &core::Parsed| {
         // Live checks only: a panic on purpose, to see the hook answer (pe.rs). Never shipped.
         #[cfg(feature = "dev-hooks")]
@@ -628,7 +633,31 @@ pub fn execute(args: &[OsString], svc: &Services) -> (String, i32) {
         }
         line(p, &cwd)
     };
-    core::execute(&APP, args, &world, prepare, |l: Line, call: &Call| if own_off { Outcome::fail(profile_off_pc()) } else { body(l, call, svc) })
+    core::execute(&APP, args, &world, prepare, |l: Line, call: &Call| if needs_own(&l, config_off, data_off) { Outcome::fail(profile_off_pc()) } else { body(l, call, svc) })
+}
+
+/// Whether the line cannot run because one of VibeRepos' own folders is not on this PC (the
+/// SOFTEN rule: only a command whose answer IS the saved data, or that must write under the own
+/// folders, is refused). The config folder holds the saved roots: `roots`, a `scan` without
+/// `--root` and a `fetch` naming no repository need them. The data folder holds the runs folder:
+/// `start`, the background copy, `status`, `stop` and `runs` need it. `scan --root`, `show` and
+/// `fetch <repo>` run with the defaults (no saved roots, git found without the window's choice)
+/// and say the saved settings were not read (`saved`: not_read); a started one as well, when the
+/// runs folder is on this PC.
+fn needs_own(l: &Line, config_off: bool, data_off: bool) -> bool {
+    let roots_needed = |j: &Job| match j {
+        Job::Scan(a) => a.roots.is_empty(),
+        Job::Fetch(a) => a.repos.is_empty(),
+    };
+    let saved_data = match l {
+        Line::Roots { .. } => true,
+        Line::Scan(a) => a.roots.is_empty(),
+        Line::Fetch(a) => a.repos.is_empty(),
+        Line::Start(j, _) | Line::Detached { job: j, .. } => roots_needed(j),
+        _ => false,
+    };
+    let runs = matches!(l, Line::Start(..) | Line::Detached { .. } | Line::Status(_) | Line::Stop(_) | Line::Runs(_));
+    (config_off && saved_data) || (data_off && runs)
 }
 
 // ---------- the command line, typed ----------
@@ -812,23 +841,19 @@ impl Places for Mapped<'_> {
     }
 }
 
-/// The folders nothing is written into: VibeRepos' own (installed and portable alike) that are on
-/// this PC, and when elevated the system's. (`Protected` opens what it holds: an own folder off
-/// this PC is never handed to it, `off_pc`.)
-fn protected(svc: &Services) -> Protected {
+/// VibeRepos' own folders as the exe names them (unverified: nothing opened yet), installed and
+/// portable alike: its config and data folders, and the other place the window's folders could be.
+fn own(svc: &Services) -> Vec<PathBuf> {
     let mut own = vec![svc.home.paths.config.clone(), svc.home.paths.local_data.clone()];
     own.extend(svc.home.also.iter().cloned());
-    own.retain(|p| on_this_pc(p));
-    Protected::new(own, svc.protect_system)
+    own
 }
 
-/// The own folders (and the other place the window's folders could be) that are not on this PC:
-/// never opened, an output inside one refused by its text (`off_pc_refusal`).
-fn off_pc(svc: &Services) -> Vec<PathBuf> {
-    let mut own = vec![svc.home.paths.config.clone(), svc.home.paths.local_data.clone()];
-    own.extend(svc.home.also.iter().cloned());
-    own.retain(|p| !on_this_pc(p));
-    own
+/// The folders nothing is written into: VibeRepos' own that are on this PC, and when elevated the
+/// system's (`cli_guard::protected_on_pc`: `Protected` opens what it holds, so an own folder off
+/// this PC is never handed to it).
+fn protected(svc: &Services) -> Protected {
+    guard::protected_on_pc(&own(svc), svc.protect_system).0
 }
 
 // ---------- a profile kept off this PC (the known folders fetched unverified) ----------
@@ -836,135 +861,13 @@ fn off_pc(svc: &Services) -> Vec<PathBuf> {
 // The exe names the app's folders without Windows checking that they are there
 // (`host::paths_unverified`): that check opens the folder, so AppData redirected to a share (HKCU
 // `User Shell Folders`, no administrator needed) would be contacted with the person's sign-in
-// before any rule here saw its text. The text is judged here instead (`on_this_pc`).
-
-/// The state of a command refused because VibeRepos' own folders are not on this PC.
-pub const PROFILE_OFF_PC: &str = "profile_off_pc";
-
-/// No server known and none connected: an own folder on a share is never taken as known here.
-struct NoServers;
-
-impl Places for NoServers {
-    fn remembered(&self) -> Vec<String> {
-        Vec::new()
-    }
-    fn connected(&self) -> Vec<String> {
-        Vec::new()
-    }
-}
-
-/// Whether one of the app's own folders is on this PC, told from its text and Windows' own tables
-/// (nothing on a server is opened): it passes the path rule with no server known, and the guard's
-/// walk judges every step local (a junction by its target). A drive letter mapped to a share, a
-/// junction onto a share, a symbolic link, an odd name, a placeholder or Windows' own error count
-/// as not on this PC; a folder that is not there yet counts as on it (its text is local).
-pub fn on_this_pc(p: &Path) -> bool {
-    let Ok(c) = guard::check_path(p, Path::new(""), &NoServers) else { return false };
-    matches!(guard::walk(&c, guard::WalkRules { junctions: true, ..guard::WalkRules::default() }), Ok(_) | Err(guard::WalkRefusal::Missing { .. }))
-}
+// before any rule here saw its text. The text is judged instead, by the shared guard
+// (`cli_guard::on_this_pc`, `protected_on_pc`) and core (`off_pc_refusal`: an output inside an own
+// folder off this PC refused by its text alone, in core's order and under core's command name).
 
 /// The refusal of a command that needs VibeRepos' own folders when they are not on this PC.
 fn profile_off_pc() -> Failure {
     Failure::refused("VibeRepos' own folders are on another computer (this user's profile is kept on a server), so they were not opened and nothing was done.", PROFILE_OFF_PC)
-}
-
-/// What Windows' drive table says a drive letter is (`QueryDosDeviceW` on `X:`: this logon
-/// session's table, read locally; nothing is opened or contacted): its first target, as units.
-fn dos_target(letter: u16) -> Option<Vec<u16>> {
-    use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
-    let name = [letter, u16::from(b':'), 0];
-    let mut buf = vec![0u16; 1024];
-    // SAFETY: a NUL-ended device name and a buffer of the length given.
-    let n = unsafe { QueryDosDeviceW(name.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
-    if n == 0 {
-        return None;
-    }
-    let end = buf.iter().position(|&c| c == 0).unwrap_or(n);
-    buf.truncate(end);
-    Some(buf)
-}
-
-/// A path's text for comparing with a folder off this PC, nothing opened: absolute and verbatim
-/// (`cli_guard::verbatim`, text), the verbatim prefix taken off (`\\?\UNC\srv` is `\\srv`), a drive
-/// letter that `table` maps to a share written as that share (the redirector's `\;Z:…\srv\share`,
-/// `\??\UNC\srv\share` for a `subst` onto one) and a `subst` onto a local path followed (at most
-/// four times), then lower case with no trailing separator.
-fn share_key(p: &Path, table: &dyn Fn(u16) -> Option<Vec<u16>>) -> String {
-    use std::os::windows::ffi::OsStrExt;
-    let w = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
-    let starts = |v: &[u16], pre: &str| v.len() >= pre.len() && String::from_utf16_lossy(&v[..pre.encode_utf16().count()]).eq_ignore_ascii_case(pre);
-    let mut v: Vec<u16> = guard::verbatim(p, Path::new("")).as_os_str().encode_wide().collect();
-    for _ in 0..4 {
-        if starts(&v, r"\\?\UNC\") {
-            v = [w(r"\\"), v[8..].to_vec()].concat();
-        } else if starts(&v, r"\\?\") {
-            v = v[4..].to_vec();
-        }
-        let letter = v.len() >= 2 && v[1] == u16::from(b':') && v[0] < 128 && (v[0] as u8).is_ascii_alphabetic();
-        let Some(target) = letter.then(|| table(v[0])).flatten() else { break };
-        let rest = v[2..].to_vec();
-        if starts(&target, r"\??\UNC\") {
-            v = [w(r"\\"), target[8..].to_vec(), rest].concat();
-            break;
-        }
-        if starts(&target, r"\??\") {
-            v = [target[4..].to_vec(), rest].concat();
-            continue;
-        }
-        // A redirector's name for the drive: the share follows its `\;X:<id>` part.
-        let t = String::from_utf16_lossy(&target);
-        if let Some(at) = t.rfind(r"\;").and_then(|i| t[i + 2..].find('\\').map(|j| i + 2 + j + 1)) {
-            v = [w(r"\\"), w(&t[at..]), rest].concat();
-        }
-        break;
-    }
-    String::from_utf16_lossy(&v).to_lowercase().trim_end_matches('\\').to_string()
-}
-
-/// `path` is one of `folders` or inside one, by text only (`share_key`, whole parts).
-fn inside_by_share(path: &Path, folders: &[PathBuf], table: &dyn Fn(u16) -> Option<Vec<u16>>) -> bool {
-    let k = share_key(path, table);
-    folders.iter().map(|f| share_key(f, table)).any(|f| !f.is_empty() && (k == f || k.strip_prefix(&f).is_some_and(|r| r.starts_with('\\'))))
-}
-
-/// The output files a line names, as core checks them: `--out`, then the command's own output
-/// options and positionals, each with the endings it takes.
-fn output_texts<'a>(p: &'a core::Parsed) -> Vec<(&'static str, &'static [&'static str], &'a OsStr)> {
-    let mut v: Vec<(&'static str, &'static [&'static str], &'a OsStr)> = Vec::new();
-    let opts = || p.command.options.iter().chain(p.via.map_or(&[][..], |w| w.options));
-    if p.via.is_none() && !p.command.hidden && !opts().any(|o| o.name == "--out")
-        && let Some(t) = p.text("--out")
-    {
-        v.push(("--out", &[".json"], t));
-    }
-    for o in opts() {
-        if let core::Type::File(allowed) = o.ty
-            && let Some(t) = p.text(o.name)
-        {
-            v.push((o.name, allowed, t));
-        }
-    }
-    for (a, t) in p.command.args.iter().zip(&p.args) {
-        if let core::Type::File(allowed) = a.ty {
-            v.push((a.name, allowed, t.as_os_str()));
-        }
-    }
-    v
-}
-
-/// The refusal of an output file inside an own folder that is not on this PC (`off_pc`), by its
-/// text alone (`inside_by_share`: case-blind, whole parts, a mapped drive letter through its share
-/// from the drive table), in core's shape (`own_folder`), before core runs the line: nothing is
-/// opened there and nothing is written, so the window's files can never be replaced through a
-/// share's spelling. None: core judges the line as always.
-fn off_pc_refusal(args: &[OsString], places: &dyn Places, cwd: &Path, elevated: Option<bool>, off_pc: &[PathBuf], table: &dyn Fn(u16) -> Option<Vec<u16>>) -> Option<(String, i32)> {
-    if off_pc.is_empty() {
-        return None;
-    }
-    let p = core::parse(&APP, args).ok()?;
-    let (option, allowed, v) = output_texts(&p).into_iter().find(|(_, _, v)| guard::check_path(Path::new(v), cwd, places).is_ok_and(|c| inside_by_share(c.as_path(), off_pc, table)))?;
-    let f = core::file_refusal(&APP, option, allowed, Path::new(v), guard::Refusal::OwnFolder);
-    Some((core::render::<()>(&APP, elevated, Some(p.name()), None, Some(&f)), 1))
 }
 
 /// The path rule on a value as given (text only: nothing is opened). The one way to a `Checked`.
@@ -1053,11 +956,19 @@ struct Saved {
     /// has none).
     roots: Vec<(String, Option<PathBuf>)>,
     git: Option<PathBuf>,
-    /// read, none, unreadable or garbled.
+    /// read, none, unreadable or garbled; not_read (`NOT_READ`) when VibeRepos' config folder is
+    /// not on this PC (a profile kept on a server): then it is never opened, and the commands that
+    /// can work without it run with the defaults (no saved roots, no chosen git).
     state: &'static str,
 }
 
+/// `Saved::state` when the config folder is not on this PC.
+const NOT_READ: &str = "not_read";
+
 fn read_saved(svc: &Services) -> Saved {
+    if !guard::on_this_pc(&svc.home.paths.config) {
+        return Saved { state: NOT_READ, ..Saved::default() };
+    }
     let file = svc.home.paths.config.join("prefs.json");
     let Ok(c) = guard::check_path(&file, &svc.cwd, &Mapped(svc)) else { return Saved { state: "unreadable", ..Saved::default() } };
     let bytes = match guard::read_capped(&c, PREFS_CAP) {
@@ -1488,8 +1399,8 @@ fn fetch_rule(r: &Row, v: &View) -> Option<&'static str> {
     if crate::gitconfig::filter_overrides(&c.filters).is_none() {
         return Some("filter");
     }
-    // The person's own rewrites, judged as fetch judges them (REPOSP-N-3).
-    c.rewritten.then_some("rewritten_by_settings")
+    // The person's own rewrites (and the remotes' names), judged as fetch judges them (REPOSP-N-3).
+    c.rewritten.map(crate::fetch::Unfetched::code)
 }
 
 /// Whether the repo was read without its untracked files (the look's cap, REPOS-R-5).
@@ -1685,6 +1596,12 @@ fn git_passed_json(svc: &Services, shown: &Shown) -> [(&'static str, J); 2] {
     [("git_passed_over", J::Arr(listed.into_iter().take(LIST_MAX).collect())), ("git_passed_over_total", J::from(total))]
 }
 
+/// The sentence scan, show and fetch add when the window's settings were not read because
+/// VibeRepos' own folders are not on this PC (`saved`: not_read): they ran with the defaults.
+fn not_read_words(svc: &Services) -> &'static str {
+    if svc.saved().state == NOT_READ { " VibeRepos' saved settings were not read (its own folders are on another computer), so git was looked for without the window's choice." } else { "" }
+}
+
 /// The sentence a scan or fetch adds when its walk passed over folders with odd names.
 fn odd_words(w: &Walked) -> String {
     match w.odd_names {
@@ -1768,6 +1685,7 @@ fn scan_result(g: &Gathered, a: &ScanArgs, svc: &Services) -> J {
     } else if v.git_missing {
         s.push_str(" git was not found, so no repository could be read.");
     }
+    s.push_str(not_read_words(svc));
     let [passed, passed_total] = git_passed_json(svc, &shown);
     J::result(
         s,
@@ -1777,6 +1695,7 @@ fn scan_result(g: &Gathered, a: &ScanArgs, svc: &Services) -> J {
             ("git_refused", git_refused_json(&g.git, &shown)),
             passed,
             passed_total,
+            ("saved", J::from(svc.saved().state)),
             ("roots", roots_json(&g.roots, &shown)),
             ("walked", walked_json(&g.walked, g.ms)),
             ("counts", counts.json()),
@@ -1927,6 +1846,7 @@ fn show(repo: &OsStr, private: bool, svc: &Services) -> Result<J, Failure> {
         s.push_str(&format!(" {changes} changed files, {} ahead, {} behind, {} other branches not pushed.", row.ahead(), row.behind(), row.other_unpushed()));
     }
     let (git_j, problem) = git_json(&git, &shown);
+    s.push_str(not_read_words(svc));
     let [passed, passed_total] = git_passed_json(svc, &shown);
     Ok(J::result(
         s,
@@ -1936,6 +1856,7 @@ fn show(repo: &OsStr, private: bool, svc: &Services) -> Result<J, Failure> {
             ("git_refused", git_refused_json(&git, &shown)),
             passed,
             passed_total,
+            ("saved", J::from(svc.saved().state)),
             ("repo", repo_json),
             ("branches", branches),
             ("branches_total", branches_total),
@@ -2130,6 +2051,8 @@ fn finish_fetch(git: gitexe::Found, mut rows: Vec<Row>, walked: Walked, given: V
                         Fetched::Failed(f) => Fetch { result: "failed", why: Some(crate::fetch::code(&f.full)), says: Some(git_says(&f.full)) },
                         // The person's own git settings rewrite a remote (git asked first).
                         Fetched::Skipped(w) if w == crate::fetch::REWRITTEN => Fetch { result: "skipped", why: Some("rewritten_by_settings"), says: None },
+                        // A remote named with a leading `-` (never handed to git).
+                        Fetched::Skipped(w) if w == crate::fetch::DASH_NAME => Fetch { result: "skipped", why: Some("dash_remote"), says: None },
                         // Its config changed since the read (the engine checks again right before).
                         Fetched::Skipped(_) => Fetch { result: "skipped", why: Some("config_changed"), says: None },
                     };
@@ -2262,8 +2185,9 @@ fn fetch_result(git: &gitexe::Found, given: &[Checked], walked: &Walked, d: &Fet
     let mut s = cut_words(d.cut.filter(|c| *c != "failed_items"), "fetch");
     s.push_str(&counts.words(&whys));
     s.push_str(&odd_words(walked));
+    s.push_str(not_read_words(svc));
     let [passed, passed_total] = git_passed_json(svc, &shown);
-    J::result(s, vec![("git", git_j), passed, passed_total, ("counts", counts.json()), ("fetched", J::Arr(kept)), ("fetched_total", J::from(total)), ("more", J::from(more)), ("withheld", core::withheld(a.private, WITHHELD))])
+    J::result(s, vec![("git", git_j), passed, passed_total, ("saved", J::from(svc.saved().state)), ("counts", counts.json()), ("fetched", J::Arr(kept)), ("fetched_total", J::from(total)), ("more", J::from(more)), ("withheld", core::withheld(a.private, WITHHELD))])
 }
 
 fn fetch_now(a: &FetchArgs, svc: &Services) -> Outcome<J> {

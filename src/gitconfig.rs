@@ -27,6 +27,10 @@ pub struct Entry {
 }
 
 pub const MAX_FILE: u64 = 1024 * 1024;
+
+/// `Loaded::fetch_settings`' name for any `remotes.<group>` key in a repo's own config (a remote
+/// group): the fetch rule skips such a repo with its own reason (`fetch::skip`: remote_group).
+pub const REMOTE_GROUP: &str = "remotes.<group>";
 pub const MAX_DEPTH: usize = 10;
 /// What one load reads at most, all files together (the configs and every include, the same
 /// file included again counted again): beyond any of these the files are not read
@@ -548,7 +552,9 @@ impl Loaded {
     /// machine as a file share (`url_form`: `Refused`; plain http and git:// are the caller's to
     /// judge by its reach), `remote.<name>.fetch` writing outside `refs/remotes/` (`refspec_ok`:
     /// a forced tag refspec overwrites local tags, and with prune deletes them, REPOS-N-3),
-    /// `remote.<name>.pruneTags` / `fetch.pruneTags` set true (deletes local tags), and a remote
+    /// `remote.<name>.pruneTags` / `fetch.pruneTags` set true (deletes local tags), any
+    /// `remotes.<group>` (a remote group: a fetch by that name fetches members nothing judged,
+    /// `REMOTE_GROUP`), and a remote
     /// section without a `url` (git would take its URL from a legacy file or its name,
     /// REPOS-N-8). A local path remote is judged by where it leads by the caller
     /// (`read::check_config_in`), which this pure reader cannot.
@@ -569,6 +575,10 @@ impl Loaded {
                 ("remote", true, "fetch") if !refspec_ok(v.unwrap_or("")) => "remote.<name>.fetch",
                 ("remote", true, "prunetags") if parse_bool(v) != Some(false) => "remote.<name>.pruneTags",
                 ("fetch", false, "prunetags") if parse_bool(v) != Some(false) => "fetch.pruneTags",
+                // A remote group (review H2): `git fetch <name>` takes a group of that name FIRST
+                // and fetches its members (paths, URLs, other groups, itself: without end), none
+                // of which `git remote -v` lists or anything judges.
+                ("remotes", _, _) => REMOTE_GROUP,
                 _ => continue,
             };
             if !out.iter().any(|o| o == name) {
@@ -633,6 +643,21 @@ impl Loaded {
             }
         }
         out
+    }
+
+    /// The remotes whose `remote.<name>.skipFetchAll` (or its old synonym `skipDefaultUpdate`) is
+    /// true, the last occurrence of either as git takes it: `fetch --all` passes them over.
+    pub fn skip_fetch_all(&self) -> Vec<String> {
+        let mut last: Vec<(String, bool)> = Vec::new();
+        for e in self.entries.iter().filter(|e| e.section == "remote" && matches!(e.key.as_str(), "skipfetchall" | "skipdefaultupdate")) {
+            let Some(name) = &e.sub else { continue };
+            let on = parse_bool(e.value.as_deref()) == Some(true);
+            match last.iter_mut().find(|(n, _)| n == name) {
+                Some(x) => x.1 = on,
+                None => last.push((name.clone(), on)),
+            }
+        }
+        last.into_iter().filter(|(_, on)| *on).map(|(n, _)| n).collect()
     }
 
     /// Each remote's `pushurl` values, by remote name, in the order written; at most 64 in all.

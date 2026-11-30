@@ -87,7 +87,18 @@ a sign-in or a host key answers `needs_window`). A repo whose own config sets ho
 the network (a proxy, a URL rewrite, an http setting, a share or remote helper as its URL) or
 writes outside the remote-tracking refs is skipped (`network_settings`), as the window's Fetch all
 skips it; one your own rewrite sends somewhere the command line never fetches is skipped
-(`rewritten_by_settings`).
+(`rewritten_by_settings`), and so is one with a remote whose name starts with `-` (`dash_remote`:
+git would read that name as an option). A repo whose config defines a remote group
+(`remotes.<group>`) is skipped by the command line and the window alike (`remote_group`): a fetch
+by that name would reach members nobody checked. Each remote is fetched in a call of its own; one
+the repo sets to `skipFetchAll` (or `skipDefaultUpdate`) is left out, as the window's Fetch all
+leaves it out. A git folder reached through a `.git` file, `gitdir` or `commondir` has its config
+judged even without a HEAD file.
+If VibeRepos' own settings folder is kept on a server (a redirected profile), it is never opened:
+`scan --root`, `show` and `fetch <repo>` run with the defaults (no saved roots, git found without
+the window's choice) and say so (`saved`: `not_read`); `roots`, a `scan` without `--root` and a
+`fetch` naming no repo answer `profile_off_pc`. The background runs need the data folder on this
+PC.
 A repo whose working tree holds, at any depth, a nested `.git` file that does not read exactly
 `gitdir: <path>` (`git_file`) or names a place outside the repo, or whose `core.worktree` names
 another folder, is not opened (`elsewhere`). A working tree too big to look through first (100 000
