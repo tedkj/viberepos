@@ -1,6 +1,6 @@
 [package]
 name = "viberepos"
-version = "0.1.0-preview"
+version = "0.2.0-preview"
 description = "VibeRepos: Every git repo on this PC at a glance: what is not committed, not pushed, behind, or left half done."
 authors = ["Ted K. Johansen"]
 license = "AGPL-3.0-only"
