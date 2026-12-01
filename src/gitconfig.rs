@@ -719,6 +719,14 @@ pub fn url_form(raw: &str) -> UrlForm {
         crate::remote::Kind::Local => {
             let p = &u.path;
             if let Some(rest) = s.get(..7).filter(|x| x.eq_ignore_ascii_case("file://")).map(|_| &s[7..]) {
+                // git URL-decodes a `file://` URL before it opens it (`%6A` is `j`, `j%2E` is
+                // `j.`, which Windows opens as `j`): judged as git will open it (window round 1),
+                // never by the escaped text. Not text, or a control character once decoded: refused.
+                let Some(decoded) = percent_decoded(rest) else { return UrlForm::Refused };
+                if decoded.chars().any(|c| c.is_control()) {
+                    return UrlForm::Refused;
+                }
+                let rest = decoded.as_str();
                 // `file:///C:/x` (no host) is a local path; `file://host/x` (or `localhost`, which
                 // git does not take either) is another machine's or nothing.
                 let drive = |p: &str| p.len() >= 3 && p.as_bytes()[0].is_ascii_alphabetic() && p.as_bytes()[1] == b':' && matches!(p.as_bytes()[2], b'/' | b'\\');
@@ -739,6 +747,27 @@ pub fn url_form(raw: &str) -> UrlForm {
         }
         _ => UrlForm::Refused,
     }
+}
+
+/// `s` with every `%` and two hex digits decoded to that byte, as git's `url_decode` does (a `%`
+/// not followed by two hex digits stays as it is); None when the bytes are not UTF-8.
+fn percent_decoded(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        if b[i] == b'%'
+            && let (Some(h), Some(l)) = (b.get(i + 1).and_then(|&c| hex(c)), b.get(i + 2).and_then(|&c| hex(c)))
+        {
+            out.push((h * 16 + l) as u8);
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8(out).ok()
 }
 
 /// What the command line makes of a remote URL that names a place on this PC (REPOS3-N-1).

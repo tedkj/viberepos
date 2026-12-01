@@ -1322,6 +1322,9 @@ impl App {
                 if w.links > 0 {
                     t.push_str(&format!(" · {} not followed", count(w.links as usize, "link", "links")));
                 }
+                if w.odd_names > 0 {
+                    t.push_str(&format!(" · {} not looked in (a name ending in a dot or space, which git reads as another)", count(w.odd_names as usize, "folder", "folders")));
+                }
                 if let Some(p) = w.partial() {
                     warn = true;
                     t.push_str(&format!(" · {p}"));

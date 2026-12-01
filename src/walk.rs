@@ -460,7 +460,7 @@ pub struct Walked {
     /// Online-only cloud folders not opened (X15WFS-9).
     pub online: u64,
     /// Folders not looked in because their name is not one plain name (`odd_name`: a trailing dot
-    /// or space, ...): the command line's walk only (A-Repos-1); the window's counts none.
+    /// or space, ...), by both walks (A-Repos-1; the window's since window round 1).
     pub odd_names: u64,
     /// Folders that could not be read (below the roots).
     pub unreadable: u64,
@@ -559,6 +559,13 @@ fn walk_with(roots: &[PathBuf], max_depth: usize, first_only: bool, reach: Reach
         }
         let root = normalize_root(root);
         let shown_root = crate::text::shown_path(&root);
+        // The window's root with such a name on its way: listed as itself, but git would work in
+        // another folder (window round 1). Not walked, said as the root's error. (The command
+        // line's hold refuses each repo there as `odd_name`.)
+        if reach == Reach::Ask && root.components().any(|c| matches!(c, std::path::Component::Normal(n) if odd_name(&units(Path::new(n))))) {
+            w.root_errors.push((ri, format!("{shown_root}: {}", crate::discover::Off::OddName.words())));
+            continue;
+        }
         let mode = Mode::new(0);
         let mut stack = vec![Job { path: root.clone(), rel: PathBuf::new(), depth: 0, inside: None }];
         while let Some(job) = stack.pop() {
@@ -637,9 +644,11 @@ fn walk_with(roots: &[PathBuf], max_depth: usize, first_only: bool, reach: Reach
                             w.online += 1;
                             continue;
                         }
-                        // The command line's walk: a folder git would reach by another name (a
-                        // trailing dot or space dropped) is not looked in, and counted.
-                        Sub::Walk if reach == Reach::Here && odd_name(&it.name) => {
+                        // A folder git would reach by another name (a trailing dot or space
+                        // dropped: `j.` is listed here, git works in `j` beside it, whose config
+                        // nobody checked) is not looked in, and counted. Both reaches (the window's
+                        // since window round 1: git cannot read a repo in such a folder anyway).
+                        Sub::Walk if odd_name(&it.name) => {
                             w.odd_names += 1;
                             continue;
                         }
