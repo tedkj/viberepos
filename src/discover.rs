@@ -12,15 +12,21 @@ pub const GIT_FILE_MAX: u64 = 4096;
 /// file is not one git would follow ("broken .git file"), in words.
 pub fn parse_git_file(bytes: &[u8], folder: &Path) -> Result<PathBuf, String> {
     let b = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    let line = b.split(|&c| c == b'\n').next().unwrap_or(b"");
-    let line = line.strip_suffix(b"\r").unwrap_or(line);
-    let Some(rest) = line.strip_prefix(b"gitdir: ") else {
+    let Some(rest) = b.strip_prefix(b"gitdir: ") else {
         return Err("its first line is not \"gitdir: <path>\"".into());
     };
-    let Ok(p) = std::str::from_utf8(rest) else { return Err("its path is not text".into()) };
-    let p = p.trim_end();
+    // As git reads it (measured, git 2.53): everything after `gitdir: ` with only the line ends at
+    // the very end taken off. No other blank is trimmed: a no-break space ending the line is part
+    // of the folder's name to git (window round 2, H3).
+    let Ok(p) = std::str::from_utf8(git_line(rest)) else { return Err("its path is not text".into()) };
+    if p.contains(['\n', '\r']) {
+        return Err("more text follows its gitdir line (git reads no such file)".into());
+    }
     if p.is_empty() {
         return Err("its gitdir line names no folder".into());
+    }
+    if let Some(why) = read_otherwise(p) {
+        return Err(format!("its gitdir line {why}"));
     }
     if p.contains(['\0', '<', '>', '|', '?', '*', '"']) {
         return Err("its path holds characters no Windows path can".into());
@@ -58,18 +64,57 @@ pub fn lexical(p: &Path) -> PathBuf {
     out.iter().collect()
 }
 
-/// A linked worktree's `commondir` file (inside its gitdir): the shared git folder, relative to
-/// the gitdir. None when the bytes name nothing.
-pub fn parse_commondir(bytes: &[u8], gitdir: &Path) -> Option<PathBuf> {
-    let line = bytes.split(|&c| c == b'\n').next()?;
-    let line = line.strip_suffix(b"\r").unwrap_or(line);
-    let s = std::str::from_utf8(line).ok()?.trim();
-    if s.is_empty() || s.contains('\0') {
-        return None;
+/// The bytes with the line ends at the very end taken off (`\n` and `\r`, any number), as git
+/// reads a `.git` file and a `commondir` file; nothing else.
+fn git_line(b: &[u8]) -> &[u8] {
+    let mut end = b.len();
+    while end > 0 && matches!(b[end - 1], b'\n' | b'\r') {
+        end -= 1;
+    }
+    &b[..end]
+}
+
+/// Why git would read the path `p` (from a `.git` file or a `commondir`) as another place than
+/// VibeRepos can be sure of, in words; None when it reads it as written. A drive with no folder
+/// after it (`C:x`): git takes it from its own current folder on that drive. A name on the way
+/// ending in a space or a dot (not `.` or `..`): Windows drops those when git opens it.
+pub fn read_otherwise(p: &str) -> Option<&'static str> {
+    if p.chars().any(char::is_control) {
+        return Some("holds a control character (a tab, a line end), which no folder name git opens has");
+    }
+    let b = p.as_bytes();
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && !matches!(b.get(2), Some(b'\\' | b'/')) {
+        return Some("names a drive without a folder, which git takes from its own current folder");
+    }
+    let odd = p.split(['\\', '/']).any(|n| n != "." && n != ".." && (n.ends_with(' ') || n.ends_with('.')));
+    odd.then_some("names a folder ending in a space or a dot, which git and Windows read as another")
+}
+
+/// A `commondir` file (in a git folder: a linked worktree's, or any other, as git reads it): the
+/// shared git folder, relative to the git folder. Ok(None) when the bytes name nothing (git then
+/// keeps the git folder itself); Err when git would read it otherwise than VibeRepos can be sure
+/// of (`read_otherwise`, more than one line, not text), in words.
+pub fn parse_commondir(bytes: &[u8], gitdir: &Path) -> Result<Option<PathBuf>, String> {
+    // As git reads it (measured, git 2.53): the whole file, only the line ends at its end taken
+    // off; no blank trimmed (window round 2, H3).
+    let s = std::str::from_utf8(git_line(bytes)).map_err(|_| "its commondir is not text".to_string())?;
+    if s.is_empty() {
+        return Ok(None);
+    }
+    if s.contains(['\0', '\n', '\r']) {
+        return Err("its commondir holds more than one line (git reads no such folder)".into());
+    }
+    if let Some(why) = read_otherwise(s) {
+        return Err(format!("its commondir {why}"));
     }
     let s = s.replace('/', "\\");
+    // `\x` (a root but no drive): git takes the drive of the folder it runs in, which need not be
+    // the git folder's (a separate git folder on another drive).
+    if s.starts_with('\\') && !s.starts_with("\\\\") {
+        return Err("its commondir names a folder without its drive, which git takes from its own current folder".into());
+    }
     let p = PathBuf::from(&s);
-    Some(lexical(&if p.is_absolute() || s.starts_with("\\\\") { p } else { gitdir.join(p) }))
+    Ok(Some(lexical(&if p.is_absolute() || s.starts_with("\\\\") { p } else { gitdir.join(p) })))
 }
 
 /// The repo a git folder belongs to: the working folder around a `.git` folder, or the git

@@ -441,6 +441,15 @@ fn load_file(path: &Path, home: Option<&Path>, depth: usize, reach: crate::walk:
         }
         let key = if e.section == "include" { "include.path" } else { "includeIf.<condition>.path" };
         out.entries.push(e);
+        // An include git reads from the folder IT runs in (window round 2, H2: `C:evil.cfg`, a
+        // drive with no folder, and `/x`, a root with no drive; measured, git 2.53): VibeRepos
+        // cannot be sure which file that is, so the repo is not read.
+        if let Some(t) = target.as_deref()
+            && let Some(why) = include_from_cwd(t)
+        {
+            out.problem = Some(format!("an include {why}"));
+            break;
+        }
         if let Some(t) = target
             && let Some(p) = include_path(&t, path, home)
         {
@@ -465,6 +474,17 @@ fn load_file(path: &Path, home: Option<&Path>, depth: usize, reach: crate::walk:
         }
     }
     chain.pop();
+}
+
+/// Why git would read an include's path from the folder it runs in (a drive with no folder after
+/// it, `C:x`; a root with no drive, `/x` or `\x`), in words; None otherwise. Pure.
+pub fn include_from_cwd(value: &str) -> Option<&'static str> {
+    let b = value.as_bytes();
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && !matches!(b.get(2), Some(b'\\' | b'/')) {
+        return Some("names a drive without a folder, which git reads from the folder it runs in");
+    }
+    let rooted = matches!(b.first(), Some(b'\\' | b'/')) && !matches!(b.get(1), Some(b'\\' | b'/'));
+    rooted.then_some("names a folder without its drive, which git reads from the drive it runs on")
 }
 
 /// Where an include points: `~/x` under `home`, a relative path beside the including file, an

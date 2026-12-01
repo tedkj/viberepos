@@ -560,10 +560,11 @@ fn walk_with(roots: &[PathBuf], max_depth: usize, first_only: bool, reach: Reach
         let root = normalize_root(root);
         let shown_root = crate::text::shown_path(&root);
         // The window's root with such a name on its way: listed as itself, but git would work in
-        // another folder (window round 1). Not walked, said as the root's error. (The command
-        // line's hold refuses each repo there as `odd_name`.)
+        // another folder (window round 1). Not walked, and counted with the folders passed over
+        // for the same reason (round 2, L2: it was read fine, so it is no root that "could not be
+        // read"). The command line's hold refuses each repo there as `odd_name`.
         if reach == Reach::Ask && root.components().any(|c| matches!(c, std::path::Component::Normal(n) if odd_name(&units(Path::new(n))))) {
-            w.root_errors.push((ri, format!("{shown_root}: {}", crate::discover::Off::OddName.words())));
+            w.odd_names += 1;
             continue;
         }
         let mode = Mode::new(0);
@@ -696,25 +697,36 @@ pub fn examine_in(folder: &Path, items: &[Item], reach: Reach) -> Option<(Kind, 
             return Some((Kind::NotOpened(crate::discover::Off::Link), None, None));
         }
         if dot.dir() {
+            // Its common folder as git takes it (a `commondir` in a plain `.git` folder too).
+            let common = match common_of(&gitdir, reach) {
+                Ok(c) => c.unwrap_or_else(|| gitdir.clone()),
+                Err(row) => return Some(row),
+            };
             return Some(match attributes(&gitdir.join("HEAD")) {
-                Ok(None) => (Kind::BrokenDir, Some(gitdir.clone()), Some(gitdir)),
-                Ok(Some(a)) if a & ATTR_DIRECTORY != 0 => (Kind::BrokenDir, Some(gitdir.clone()), Some(gitdir)),
+                Ok(None) => (Kind::BrokenDir, Some(gitdir.clone()), Some(common)),
+                Ok(Some(a)) if a & ATTR_DIRECTORY != 0 => (Kind::BrokenDir, Some(gitdir.clone()), Some(common)),
                 // Present, or unknown (refused): git will say what it is.
-                _ => (Kind::Repo, Some(gitdir.clone()), Some(gitdir)),
+                _ => (Kind::Repo, Some(gitdir.clone()), Some(common)),
             });
         }
         return Some(git_file_in(folder, &gitdir, reach));
     }
     let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if (discover::bare_name(&name) && items.iter().any(|i| !i.dir() && i.is("HEAD"))) || is_git_folder(items) {
-        let config = crate::gitconfig::load_in(&[folder.join("config")], None, reach);
+        // Its common folder as git takes it: a `commondir` here sends git's config there.
+        let common = match common_of(folder, reach) {
+            Ok(c) => c.unwrap_or_else(|| folder.to_path_buf()),
+            Err(row) if items.iter().any(|i| !i.dir() && i.is("commondir")) => return Some(row),
+            Err(_) => return None,
+        };
+        let config = crate::gitconfig::load_in(&[common.join("config")], None, reach);
         // A git folder whose config (or an include) leads elsewhere: a row that says so, never
         // a folder that silently is not there (the command line's reach only).
         if let Some(off) = config.off {
             return Some((Kind::NotOpened(off), None, None));
         }
         if config.problem.is_none() && config.boolean("core", "bare") == Some(true) {
-            return Some((Kind::Bare, Some(folder.to_path_buf()), Some(folder.to_path_buf())));
+            return Some((Kind::Bare, Some(folder.to_path_buf()), Some(common)));
         }
     }
     None
@@ -1057,26 +1069,47 @@ fn git_file_in(folder: &Path, file: &Path, reach: Reach) -> (Kind, Option<PathBu
         Ok(_) => return (Kind::BrokenFile(format!("it points to {}, which is not there", crate::text::shown_path(&gitdir))), Some(gitdir), None),
         Err(e) => return (Kind::BrokenFile(format!("{}: {}", crate::text::shown_path(&gitdir), error_text(e))), Some(gitdir), None),
     }
-    let commondir = crate::gitconfig::read_capped_in(&gitdir.join("commondir"), 4096, reach);
-    if let Err(crate::gitconfig::Unread::Off(off, _)) = &commondir {
-        return (Kind::NotOpened(*off), None, None);
-    }
-    if let Ok(Some(b)) = commondir
-        && let Some(common) = discover::parse_commondir(&b, &gitdir)
-    {
-        match answers(&common, reach) {
-            Ok(()) => {}
-            Err(e @ NotNow::Slow(_)) => return (Kind::Unchecked(format!("its common git folder {e}")), Some(gitdir), None),
-            Err(e @ NotNow::Device(_)) => return (Kind::BrokenFile(format!("its common git folder {e}")), Some(gitdir), None),
-            Err(NotNow::Off(off)) => return (Kind::NotOpened(off), None, None),
+    match common_of(&gitdir, reach) {
+        Err(row) => return row,
+        Ok(Some(common)) => {
+            let main = discover::owner_of(&common);
+            return (Kind::Worktree { main }, Some(gitdir), Some(common));
         }
-        let main = discover::owner_of(&common);
-        return (Kind::Worktree { main }, Some(gitdir), Some(common));
+        Ok(None) => {}
     }
     if let Some(parent) = discover::submodule_parent(&gitdir) {
         return (Kind::Submodule { parent }, Some(gitdir.clone()), Some(gitdir));
     }
     (Kind::Separate, Some(gitdir.clone()), Some(gitdir))
+}
+
+/// The common git folder git uses for the git folder `gitdir`: its `commondir` file read as git
+/// reads it, in EVERY git folder (a `.git` folder, a bare repo, a worktree's or a separate git
+/// folder: window round 2, H1, where git loaded `<commondir>\config` while the window judged the
+/// `.git` folder's own). Ok(None): no `commondir` (git keeps the git folder itself). Err: the row
+/// to show instead (not there, refused, read otherwise than VibeRepos can be sure of, not asked).
+fn common_of(gitdir: &Path, reach: Reach) -> Result<Option<PathBuf>, (Kind, Option<PathBuf>, Option<PathBuf>)> {
+    let commondir = crate::gitconfig::read_capped_in(&gitdir.join("commondir"), 4096, reach);
+    let bytes = match commondir {
+        Ok(Some(b)) => b,
+        Ok(None) => return Ok(None),
+        Err(crate::gitconfig::Unread::Off(off, _)) => return Err((Kind::NotOpened(off), None, None)),
+        // As before: one this account cannot read now (refused, a share's hiccup) git, run as the
+        // same account, cannot read either (it stops: "failed to read"); a slow server's row is
+        // asked again at the end of the walk.
+        Err(crate::gitconfig::Unread::Failed(_)) => return Ok(None),
+    };
+    let common = match discover::parse_commondir(&bytes, gitdir) {
+        Ok(Some(c)) => c,
+        Ok(None) => return Ok(None),
+        Err(e) => return Err((Kind::BrokenFile(e), Some(gitdir.to_path_buf()), None)),
+    };
+    match answers(&common, reach) {
+        Ok(()) => Ok(Some(common)),
+        Err(e @ NotNow::Slow(_)) => Err((Kind::Unchecked(format!("its common git folder {e}")), Some(gitdir.to_path_buf()), None)),
+        Err(e @ NotNow::Device(_)) => Err((Kind::BrokenFile(format!("its common git folder {e}")), Some(gitdir.to_path_buf()), None)),
+        Err(NotNow::Off(off)) => Err((Kind::NotOpened(off), None, None)),
+    }
 }
 
 /// The `.git` files left unchecked because their server was slow, asked once more now that the

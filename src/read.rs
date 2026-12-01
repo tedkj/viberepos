@@ -517,8 +517,13 @@ pub fn check_config_in(found: &Found, home: Option<&Path>, reach: crate::walk::R
                 gitconfig::HereLocal::Path(_) | gitconfig::HereLocal::Refused => add("remote.<name>.url"),
             }
         } else if let gitconfig::UrlForm::Local(p) = gitconfig::url_form(&url) {
+            // Every place git's upload-pack may open for it (`<p>\.git`, `<p>`, `<p>.git\.git`,
+            // `<p>.git`, measured for `here_local`), not only `<p>` (window round 2, L3).
             let target = crate::discover::lexical(&found.path.join(&p));
-            if !crate::walk::here_through_junctions(&target) {
+            let mut dotgit = target.clone().into_os_string();
+            dotgit.push(".git");
+            let dotgit = PathBuf::from(dotgit);
+            if ![target.join(".git"), target.clone(), dotgit.join(".git"), dotgit].iter().all(|t| crate::walk::here_through_junctions(t)) {
                 add("remote.<name>.url");
             }
         }
