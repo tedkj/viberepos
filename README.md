@@ -109,7 +109,7 @@ local network, as for any app on this PC.
 
 Remote URLs never carry a user name, token or query, and git's words have them removed too.
 Without `--private`, paths that come from the saved roots or from the repos' own files show the
-account's folder as `C:\Users\•••\...` (a path under a folder you named is always exact), and the
+account's folder as `X:\Users\•••\...` (a path under a folder you named is always exact), and the
 owner of a repo git refuses to read is left out. Branch names, commit subjects and folder names
 are the repos' own text: data, cleaned and cut to 200 characters, never in `summary`.
 
