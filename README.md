@@ -119,7 +119,7 @@ A real run on scratch repos, trimmed where it says `...`:
 > VibeRepos-cli.exe scan --root C:\Scratch\live --only dirty
 {
   "app": "viberepos",
-  "version": "0.2.0-preview",
+  "version": "0.2.1-preview",
   "contract": 2,
   "elevated": false,
   "command": "scan",
@@ -196,7 +196,7 @@ certificate's name): right-click the file, Properties › Digital Signatures. Co
 installer's SHA-256 with the one on the release page:
 
 ```powershell
-Get-FileHash .\VibeRepos_0.2.0-preview_x64-setup.exe
+Get-FileHash .\VibeRepos_0.2.1-preview_x64-setup.exe
 ```
 
 ## Building from source
