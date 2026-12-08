@@ -58,7 +58,15 @@ const FOS_FORCEFILESYSTEM: u32 = 0x40;
 const FOS_PATHMUSTEXIST: u32 = 0x800;
 const FOS_FILEMUSTEXIST: u32 = 0x1000;
 
+/// The vtable of a COM interface pointer, read as `T`.
+///
+/// # Safety
+/// `p` must be a live, non-null pointer to a COM object of the interface `T` lays out (its
+/// methods in the order the interface declares them, up to the last one used), and the reference
+/// must not be used after the object is released.
 unsafe fn vtbl<T>(p: Raw) -> &'static T {
+    // SAFETY: a COM object starts with a pointer to its vtable, and the caller vouches that `p`
+    // is such an object, live, with a vtable laid out as `T`.
     unsafe { &**(p as *mut *const T) }
 }
 
@@ -76,7 +84,12 @@ fn run(owner: HWND, title: &str, ok_label: &str, start: Option<&Path>, folders: 
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
     use windows_sys::Win32::UI::Shell::{FileOpenDialog, SIGDN_FILESYSPATH};
-    // SAFETY: COM on this thread; every interface released; the strings outlive their calls.
+    // SAFETY: COM is set up on this thread for the dialog's lifetime and torn down once at the
+    // end. The dialog and each shell item are used only after a call that succeeded gave them
+    // non-null, through vtables that follow IFileDialog's and IShellItem's declared order up to
+    // the last method called, and each is released once. The wide strings and the filter array
+    // outlive the calls that take them. The path Windows returns is read up to its NUL and freed
+    // once with CoTaskMemFree.
     unsafe {
         CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
         let mut dlg: Raw = std::ptr::null_mut();
@@ -171,6 +184,8 @@ pub fn save_csv(owner: isize, default_name: String, done: Box<dyn FnOnce(Option<
         ofn.lpstrDefExt = ext.as_ptr();
         ofn.lpstrTitle = title.as_ptr();
         ofn.Flags = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        // SAFETY: `ofn` has its size set, and `filter`, `file`, `ext` and `title` live to the end
+        // of this closure. `nMaxFile` is `file`'s length, so Windows writes no more than it holds.
         if unsafe { GetSaveFileNameW(&mut ofn) } == 0 {
             return done(None);
         }

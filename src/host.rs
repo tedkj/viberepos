@@ -135,6 +135,7 @@ fn spawn_raw(exe: &Path, mut cl: Vec<u16>, cwd: Option<&Path>) -> Result<(), Str
     // SAFETY: zeroed is valid for both structs.
     let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
     si.cb = size_of::<STARTUPINFOW>() as u32;
+    // SAFETY: as above, PROCESS_INFORMATION is plain data that the call fills in.
     let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
     // SAFETY: NUL-terminated buffers alive for the call; no handles inherited.
     let ok = unsafe {
@@ -220,7 +221,9 @@ pub fn owner_of(path: &Path) -> Option<String> {
         if unsafe { ConvertSidToStringSidW(owner, &mut s) } != 0 && !s.is_null() {
             // SAFETY: a NUL-terminated string from the call above.
             let len = unsafe { (0..).take_while(|&i| *s.add(i) != 0).count() };
+            // SAFETY: the `len` units before the NUL just counted, still allocated.
             let t = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(s, len) });
+            // SAFETY: allocated by ConvertSidToStringSidW, freed once, after its last read.
             unsafe { LocalFree(s as _) };
             Some(t)
         } else {
@@ -342,6 +345,7 @@ fn copy_units(w: &[u16], put: impl FnOnce(&[u16]) -> Result<(), String>) -> Resu
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(15));
+        // SAFETY: as above, no window, and it is closed below once it is open.
         open = unsafe { OpenClipboard(std::ptr::null_mut()) } != 0;
     }
     if !open {
@@ -428,10 +432,13 @@ pub fn local(unix: i64) -> (Clock, i32) {
     use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
     let ft = (unix.max(0) as u64) * 10_000_000 + 116_444_736_000_000_000;
     let f = FILETIME { dwLowDateTime: ft as u32, dwHighDateTime: (ft >> 32) as u32 };
-    // SAFETY: plain structs in and out; a null time zone is the current one.
+    // SAFETY: SYSTEMTIME is plain data, for which all zero bytes are a valid value.
     let mut utc: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    // SAFETY: as above.
     let mut loc: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    // SAFETY: a FILETIME to read and a SYSTEMTIME to fill, both owned here.
     let ok = unsafe { FileTimeToSystemTime(&f, &mut utc) } != 0;
+    // SAFETY: plain structs in and out. A null time zone is the current one.
     let lok = ok && unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut loc) } != 0;
     let s = if lok { loc } else { utc };
     let c = Clock { year: s.wYear, month: s.wMonth as u8, day: s.wDay as u8, hour: s.wHour as u8, minute: s.wMinute as u8, second: s.wSecond as u8 };

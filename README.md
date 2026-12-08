@@ -27,7 +27,12 @@ It never runs a `git.exe` from inside a folder it scans.
 - **Admin rights:** not needed.
 - **Keeps:** its settings (the folders it looks in) in `%APPDATA%\com.tedkj.viberepos`. Run from a
   USB stick (or with a file named `portable` next to the exe) it keeps them in `VibeRepos-data`
-  beside the exe instead.
+  beside the exe instead. Its command line's background runs (`VibeRepos-cli.exe start`) keep their
+  run files in `%LOCALAPPDATA%\com.tedkj.viberepos\runs` (a portable copy's in `VibeRepos-data`).
+- **Uninstalling:** removes the app's files, its Start menu shortcut and its entry in Installed
+  apps. It leaves `%APPDATA%\com.tedkj.viberepos` (settings) and `%LOCALAPPDATA%\com.tedkj.viberepos`
+  (the command line's run files), so a reinstall finds them. A `VibeRepos-data` folder beside the
+  exe stays too, and the uninstaller says where it is. Delete those folders if you want them gone.
 
 ## What it connects to
 
@@ -36,6 +41,10 @@ Only your repos' remotes when you press Fetch all, or when a script runs `VibeRe
 and getvibeware.com when you press
 About's "Check this install". Nothing else is sent anywhere: no accounts, no tracking, no
 GitHub or other host API.
+
+"Check this install" does not ask whether the signing certificate was revoked, since that would
+need the network. It compares each file with the signed release list instead. An old copy of that
+list can hide that a newer version exists. It cannot make a changed file pass.
 
 ## From a script or an AI agent
 
@@ -60,6 +69,10 @@ end in `.json`, when its folder does not exist, when it would land in VibeRepos'
 | `roots [--suggest] [--private]` | The saved roots, read only; with `--suggest`, the usual folders that hold a repo |
 | `fetch [<repo>...] [--limit 200]` | `git fetch` for every repo under the saved roots, or the ones named, as the window's Fetch all: remote-tracking refs and new tags, with your own prune settings kept; it overwrites no tag |
 | `start fetch ...`, `start scan ...`, `status <id>`, `stop <id>`, `runs` | The same in the background (one run at a time), its answer so far, ending it early, and the list |
+
+A background run (`start`) leaves the terminal's job when the job allows it, so it keeps running
+after the terminal closes. `stop <id>` ends it. With `--out <file> --overwrite`, the old file is
+gone once the run starts.
 
 The command line reads a repository's own settings as the window does, whatever they hold (a
 second account's `core.sshCommand`, `lfs.url`, `http.postBuffer`, aliases): every git call
@@ -191,23 +204,34 @@ partial clone's missing objects, and with a git older than 2.44 such a repo is n
 
 Get the installer from [Releases](https://github.com/tedkj/viberepos/releases) or from
 [getvibeware.com](https://getvibeware.com). It installs for your user only, without admin rights.
-The installer and the app are code signed by "Open Source Developer Ted Kenneth Johansen" (the
-certificate's name): right-click the file, Properties › Digital Signatures. Compare the
-installer's SHA-256 with the one on the release page:
+The installer, VibeRepos.exe, VibeRepos-cli.exe and the uninstaller are code signed by "Open
+Source Developer Ted Kenneth Johansen" (the certificate's name): right-click the file, Properties
+› Digital Signatures. Compare the installer's SHA-256 with the one on the release page:
 
 ```powershell
 Get-FileHash .\VibeRepos_0.2.2-preview_x64-setup.exe
 ```
 
+Builds are not reproducible yet. The hash and the signature show that your download is the
+published file. They do not show that it was built from this source.
+
 ## Building from source
 
-You need a current stable Rust toolchain on Windows (the MSVC target).
+You need Rust 1.99.1 on Windows (the MSVC target). `rust-toolchain.toml` pins that version, so
+rustup fetches it for you.
 
 ```sh
 cargo build --release --locked
 ```
 
 The app is then at `target\release\viberepos.exe`.
+
+The test suites are kept out of this repository. Comments in the code that name a file under
+`tests/` refer to them. Short codes in comments, such as RAB-3, and mentions of SPEC or DECISIONS
+point to the author's own notes, which are not published. `cli_guard.rs`, `cli_core.rs` and
+`cli_runs.rs` are the same files in every VibeWare app, byte for byte. Not every app uses every
+part of them. `cargo audit` reports 0 vulnerabilities, and a handful of "unmaintained" notices for
+crates the UI toolkit (Slint) pulls in.
 
 ### Building the installer
 
