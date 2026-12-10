@@ -1,4 +1,4 @@
-//! Copies and the CSV (SPEC section 6): one row as text (Copy status), the shown rows as an
+//! Copies and the CSV: one row as text (Copy status), the shown rows as an
 //! aligned plain-text table (Copy all), and the shown rows as CSV in the user's own list
 //! separator and decimal symbol (the family rule: RFC 4180, CRLF, a UTF-8 BOM, a leading
 //! apostrophe on a field Excel would run as a formula). Text from outside is cleaned; remote URLs

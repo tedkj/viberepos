@@ -1,5 +1,5 @@
 //! What git leaves in a repo's git folder while an operation is half done, and when the repo was
-//! last fetched, read straight from the files (no git call; SPEC section 3, read 6). A file
+//! last fetched, read straight from the files (no git call). A file
 //! that cannot be looked at is unknown, never "not there".
 
 use std::path::Path;

@@ -1,4 +1,4 @@
-//! Fetch (SPEC section 5): the one thing VibeRepos does that changes refs. `git fetch --all
+//! Fetch: the one thing VibeRepos does that changes refs. `git fetch --all
 //! --recurse-submodules=no` with gc, maintenance, the commit-graph write, hooks, fsmonitor,
 //! interactive credentials and the `ext::` transport switched off, the repo's filters switched
 //! off as for the reads, 120 s per repo. Never pull, merge, rebase, checkout or prune beyond the
@@ -56,7 +56,7 @@ pub fn skip(has_remote: bool, fetch_commands: &[String], fetch_settings: &[Strin
     if let Some(p) = config_problem {
         return s("config_unchecked", format!("its config could not be checked ({}); fetch it yourself", crate::text::clean(p)));
     }
-    // A remote group (review H2), the window's Fetch all and the command line alike: a fetch of a
+    // A remote group, the window's Fetch all and the command line alike: a fetch of a
     // remote by the group's name fetches the group's members instead, never listed nor judged.
     if fetch_settings.iter().any(|f| f == crate::gitconfig::REMOTE_GROUP) {
         return s("remote_group", "its config defines a remote group (remotes.<group>), whose members a fetch would reach unchecked; fetch it yourself".into());
@@ -126,7 +126,7 @@ pub fn code(stderr: &str) -> &'static str {
 }
 
 /// The fetch's own command, the window's and the command line's alike: the person's own prune
-/// settings (`fetch.prune`, `remote.<name>.prune`) are kept (LOOSEN row 3). What a prune can touch
+/// settings (`fetch.prune`, `remote.<name>.prune`) are kept. What a prune can touch
 /// stays confined to `refs/remotes/`: a repo whose config fetches into other refs or prunes tags
 /// is never fetched (`Loaded::fetch_settings`), and auto-follow never overwrites a tag.
 pub fn command() -> Vec<&'static str> {
@@ -169,7 +169,7 @@ impl Unfetched {
     }
 }
 
-/// The command line's net for one fetch (REPOS3-N-5): git may use exactly the transports the URLs
+/// The command line's net for one fetch: git may use exactly the transports the URLs
 /// it will open were judged to need (`opened`: `file`, `https`, `ssh`, `http`, `git`) and no
 /// other: `GIT_ALLOW_PROTOCOL` holds only those (git then refuses any other transport, a remote
 /// helper and `ext` included, before it starts anything), `protocol.allow=never` with
@@ -193,7 +193,7 @@ pub fn net(protocols: &[&str], no_ssh: &std::path::Path) -> (Vec<String>, Vec<(s
     (args, env)
 }
 
-/// What a fetch will open (LOOSEN row 1): the transports, and the local repository folders.
+/// What a fetch will open: the transports, and the local repository folders.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Opened {
     pub protocols: Vec<&'static str>,
@@ -202,7 +202,7 @@ pub struct Opened {
     pub remotes: Vec<String>,
 }
 
-/// The command line's fetch of one remote (REPOSP-N-1): `fetch --all` makes git start a child
+/// The command line's fetch of one remote: `fetch --all` makes git start a child
 /// `git fetch` per remote, and a child is where a repo's config could make the overrides go
 /// missing; one top-level call per remote, each with every override, starts none. `--append` after
 /// the first keeps every remote's lines in FETCH_HEAD, as `--all` does.
@@ -292,7 +292,7 @@ pub fn opened_from(ctx: &Ctx, listing: &[u8]) -> Result<Opened, Unfetched> {
 /// reach: the command line's also looks again at every file and path git would open).
 pub fn fetch(ctx: &Ctx, found: &Found) -> Outcome {
     let (given_ctx, given_found) = (ctx, found);
-    // The command line: held again where git will run, as the read holds it (A-Repos-1).
+    // The command line: held again where git will run, as the read holds it.
     let held;
     let (ctx, found) = if ctx.reach == crate::walk::Reach::Here {
         match crate::read::hold_found(ctx, found, &[]) {
@@ -309,12 +309,12 @@ pub fn fetch(ctx: &Ctx, found: &Found) -> Outcome {
     if let Some((off, _)) = &config.off {
         return Outcome::Skipped(off.words().into());
     }
-    // The include files the look read stay held while git runs (REPOSP-N-4).
+    // The include files the look read stay held while git runs.
     if let Some(h) = &ctx.held {
         h.hold_files(&config.included);
     }
     // A working tree past the look's caps: its read judges the gitlinks the index names before
-    // git runs on (REPOS-R-5); a fetch never goes where the read would not.
+    // git runs on; a fetch never goes where the read would not.
     if ctx.reach == crate::walk::Reach::Here && config.capped {
         let Some(overrides) = crate::gitconfig::filter_overrides(&config.filters) else {
             return Outcome::Skipped("its config names a filter that cannot be switched off; fetch it yourself".into());
@@ -337,8 +337,8 @@ pub fn fetch(ctx: &Ctx, found: &Found) -> Outcome {
     args.append(&mut overrides);
     // The command line: git itself says what it will open, the person's own rewrites applied
     // (`opened`); the local repository folders among them are held as well, proved again with the
-    // repo right before the fetch starts and kept held while it runs (REPOS3-N-1, N-4); then the
-    // net from exactly those transports (REPOS3-N-5).
+    // repo right before the fetch starts and kept held while it runs; then the
+    // net from exactly those transports.
     let with_remotes;
     let netted;
     let mut remotes: Option<Vec<String>> = None;

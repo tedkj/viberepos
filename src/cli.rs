@@ -318,7 +318,7 @@ impl Strict {
 
 impl Engine for Strict {
     fn find_git(&self, chosen: Option<&Path>) -> (gitexe::Found, Vec<(PathBuf, &'static str)>) {
-        // Each candidate judged before it is stat'ed or started (B-Repos-1, REPOS3-N-3).
+        // Each candidate judged before it is stat'ed or started.
         gitexe::find_in(chosen, crate::walk::Reach::Here)
     }
     fn walk(&self, roots: &[PathBuf], depth: usize, cancel: &AtomicBool, progress: &dyn Fn(&Progress)) -> Walked {
@@ -435,7 +435,7 @@ impl Services {
     }
 
     /// The shared run machinery's view of this app: one run at a time (a fetch reaches the
-    /// network: F24), no states of its own, nothing to resume.
+    /// network), no states of its own, nothing to resume.
     fn runs_config(&self) -> cli_runs::Config {
         let mut c = cli_runs::Config::new("viberepos", self.runs(), CHILD);
         c.cap = 1;
@@ -815,7 +815,7 @@ fn body(l: Line, call: &Call, svc: &Services) -> Outcome<J> {
 //
 // Output files (`--out`, `start --out`) are core's: checked before the command runs, written with
 // the guard's writers. VibeRepos judges every path it is given (`--root`, `<repo>`, a run file)
-// and every saved root by the path rule's text test (F13) before anything opens it, then asks
+// and every saved root by the path rule's text test before anything opens it, then asks
 // what is there (`probe`: a directory link that leads to another drive or server is refused). A
 // share passes only on a server with a drive letter mapped to it, or one a saved root names.
 
@@ -1013,7 +1013,7 @@ impl Shown {
     }
 
     /// A remote URL or a field built from one (a host column): the account's folder masked
-    /// wherever it stands in it, either separator (`ssh://h/C:/Users/<name>/x`, REPOSP-N-2), unless
+    /// wherever it stands in it, either separator (`ssh://h/C:/Users/<name>/x`), unless
     /// `--private` or the whole text is a path under a folder the caller gave.
     fn url(&self, text: &str) -> String {
         if self.private || self.under(text) { text.to_string() } else { mask_text(text, false) }
@@ -1029,7 +1029,7 @@ impl Shown {
     }
 }
 
-/// `X:\Users\<name>\...` with the name masked (F10: the account's name), Windows' shared profiles
+/// `X:\Users\<name>\...` with the name masked (the account's name), Windows' shared profiles
 /// kept, as VibePort masks it; `/` read as `\`.
 fn mask_profile(p: &str) -> String {
     let n = p.replace('/', "\\");
@@ -1053,7 +1053,7 @@ fn outside(s: &str) -> String {
 }
 
 /// Free text (git's words) with the account's folder masked wherever a path names it
-/// (`X:\Users\<name>` or `X:/Users/<name>`, any case), unless `--private` (REPOS-N-6).
+/// (`X:\Users\<name>` or `X:/Users/<name>`, any case), unless `--private`.
 fn mask_text(s: &str, private: bool) -> String {
     if private {
         return s.to_string();
@@ -1399,11 +1399,11 @@ fn fetch_rule(r: &Row, v: &View) -> Option<&'static str> {
     if crate::gitconfig::filter_overrides(&c.filters).is_none() {
         return Some("filter");
     }
-    // The person's own rewrites (and the remotes' names), judged as fetch judges them (REPOSP-N-3).
+    // The person's own rewrites (and the remotes' names), judged as fetch judges them.
     c.rewritten.map(crate::fetch::Unfetched::code)
 }
 
-/// Whether the repo was read without its untracked files (the look's cap, REPOS-R-5).
+/// Whether the repo was read without its untracked files (the look's cap).
 fn capped(r: &Row) -> bool {
     r.info.as_ref().is_some_and(|i| i.config.capped)
 }
@@ -1569,7 +1569,7 @@ fn git_json(git: &gitexe::Found, shown: &Shown) -> (J, J) {
     }
 }
 
-/// The git.exe candidate this command line refused (B-Repos-1): { path, why }, else null.
+/// The git.exe candidate this command line refused: { path, why }, else null.
 fn git_refused_json(git: &gitexe::Found, shown: &Shown) -> J {
     match git {
         gitexe::Found::Refused { exe, why } => obj! { "path" => shown.path(exe).0, "why" => *why },
@@ -1577,7 +1577,7 @@ fn git_refused_json(git: &gitexe::Found, shown: &Shown) -> J {
     }
 }
 
-/// The refusal of a command that needs git when the git.exe it would use was refused (B-Repos-1).
+/// The refusal of a command that needs git when the git.exe it would use was refused.
 fn git_refusal(git: &gitexe::Found) -> Failure {
     match git {
         gitexe::Found::Refused { exe, why } => Failure::refused("The git.exe VibeRepos would use is on another machine, reached through a link or named oddly, so it was not started.", "git_refused").with_path(exe).with_detail(*why),
@@ -1586,9 +1586,9 @@ fn git_refusal(git: &gitexe::Found) -> Failure {
 }
 
 /// The git.exe candidates the look passed over for a reason other than nothing being there
-/// (REPOS3-N-3: a file on the way, a folder, off this machine, a folder that cannot be looked at;
+/// (a file on the way, a folder, off this machine, a folder that cannot be looked at;
 /// none of them was started): `git_passed_over` [ { path, why } ] (at most 64) and
-/// `git_passed_over_total`, the same pair in scan, show and fetch (REPOS3-N-6).
+/// `git_passed_over_total`, the same pair in scan, show and fetch.
 fn git_passed_json(svc: &Services, shown: &Shown) -> [(&'static str, J); 2] {
     let passed = svc.git_passed.lock().unwrap_or_else(|e| e.into_inner());
     let listed: Vec<J> = passed.iter().filter(|(_, why)| *why != "not_found").map(|(p, why)| obj! { "path" => shown.path(p).0, "why" => *why }).collect();
@@ -1756,7 +1756,7 @@ fn csv_text(g: &Gathered, a: &ScanArgs, svc: &Services) -> String {
     let iso = |t: i64| svc.iso(t * 1000).unwrap_or_default();
     crate::export::csv_with(&rows, &v, &(svc.csv_format)(), &iso, &|fs| {
         fs[0] = shown.text(&fs[0]);
-        // The host column and the URL: the account's folder masked wherever it stands (REPOSP-N-2).
+        // The host column and the URL: the account's folder masked wherever it stands.
         fs[17] = shown.url(&fs[17]);
         fs[18] = shown.url(&shown.text(&fs[18]));
         fs[20] = mask_text(&fs[20], a.private);
@@ -1823,7 +1823,7 @@ fn show(repo: &OsStr, private: bool, svc: &Services) -> Result<J, Failure> {
     };
     let dubious = info.dubious.as_ref().map(|d| {
         // The ready line that switches git's ownership check off for this repo, and its owner:
-        // with --private only (REPOS-N-9); the state code says enough without it.
+        // with --private only; the state code says enough without it.
         let mut j = obj! { "command" => (private && !d.command.is_empty()).then(|| shown.text(&d.command)) };
         if private {
             j.set("owner", outside(&d.owner));
@@ -2202,7 +2202,7 @@ fn fetch_now(a: &FetchArgs, svc: &Services) -> Outcome<J> {
 // ---------- background runs: the run file's own report ----------
 
 /// One repo as a run file keeps it: its path, code words and numbers only (no branch names,
-/// subjects, URLs or git's words: F24).
+/// subjects, URLs or git's words).
 #[derive(Clone, Debug, PartialEq)]
 struct RunRow {
     path: String,
@@ -2766,7 +2766,7 @@ fn not_run_file(p: &Path) -> Failure {
 }
 
 /// A run whose copy is gone (killed, or ended by a crash the panic hook could not mark), settled
-/// (F22, `cli_runs::settle`: only once no copy holds the run's lock): its file rewritten from its
+/// (`cli_runs::settle`: only once no copy holds the run's lock): its file rewritten from its
 /// own typed fields with state failed and error io `ended_unfinished`. None when it could not be.
 fn settle_dead(cfg: &cli_runs::Config, host: &RunHost, id: &str) -> Option<cli_runs::Settle> {
     let rewrite = |rf: &cli_runs::RunFile| -> cli_runs::Settled {

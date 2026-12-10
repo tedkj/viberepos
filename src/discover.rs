@@ -1,4 +1,4 @@
-//! What a folder holding `.git` is (SPEC section 2), pure: a `.git` file's `gitdir:` line, where
+//! What a folder holding `.git` is, pure: a `.git` file's `gitdir:` line, where
 //! it points (a linked worktree's `commondir`, a submodule's `.git\modules\...`), a bare repo,
 //! and the tags a row carries. The walker (`walk.rs`) reads the bytes; this decides.
 
@@ -17,7 +17,7 @@ pub fn parse_git_file(bytes: &[u8], folder: &Path) -> Result<PathBuf, String> {
     };
     // As git reads it (measured, git 2.53): everything after `gitdir: ` with only the line ends at
     // the very end taken off. No other blank is trimmed: a no-break space ending the line is part
-    // of the folder's name to git (window round 2, H3).
+    // of the folder's name to git.
     let Ok(p) = std::str::from_utf8(git_line(rest)) else { return Err("its path is not text".into()) };
     if p.contains(['\n', '\r']) {
         return Err("more text follows its gitdir line (git reads no such file)".into());
@@ -96,7 +96,7 @@ pub fn read_otherwise(p: &str) -> Option<&'static str> {
 /// of (`read_otherwise`, more than one line, not text), in words.
 pub fn parse_commondir(bytes: &[u8], gitdir: &Path) -> Result<Option<PathBuf>, String> {
     // As git reads it (measured, git 2.53): the whole file, only the line ends at its end taken
-    // off; no blank trimmed (window round 2, H3).
+    // off; no blank trimmed.
     let s = std::str::from_utf8(git_line(bytes)).map_err(|_| "its commondir is not text".to_string())?;
     if s.is_empty() {
         return Ok(None);
@@ -186,11 +186,11 @@ pub enum Off {
     GitFile,
     /// A name in the repo's folders (or on the way to them) that is not one plain name: a trailing
     /// dot or space, which git (and Windows) drop when they open it, so git would read another
-    /// folder than the one looked at (A-Repos-1).
+    /// folder than the one looked at.
     OddName,
     /// A folder git would read could not be listed, or the folder git would run in could not be
     /// walked as itself (Windows' refusal, a cloud placeholder, a step that changed): not known to
-    /// be safe, so not opened (A-Repos-2). Its word is `not_checked`.
+    /// be safe, so not opened. Its word is `not_checked`.
     Unlisted,
 }
 

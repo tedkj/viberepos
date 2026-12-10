@@ -1,7 +1,7 @@
 //! Windows' own pickers (the Common Item Dialog through its COM vtable: windows-sys carries no
 //! COM interfaces; VibeServe's, copied) and Save As. Each runs on a thread of its own, owned by
 //! the app's window: modal to it while the app's event loop keeps running, and nothing re-enters
-//! the UI thread's handlers. A start folder is only ever one on a fixed local drive (C46).
+//! the UI thread's handlers. A start folder is only ever one on a fixed local drive.
 
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::HWND;

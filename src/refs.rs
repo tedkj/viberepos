@@ -15,7 +15,7 @@ pub struct Branch {
 
 /// The format the for-each-ref call asks for: name, upstream and track, NUL-separated (refs
 /// cannot hold NUL or a line break, so one line is one branch). for-each-ref has no `-z`
-/// (DECISIONS.md).
+/// option.
 pub const BRANCH_FORMAT: &str = "--format=%(refname:short)%00%(upstream:short)%00%(upstream:track,nobracket)";
 
 /// `ahead 2, behind 1`, `ahead 2`, `behind 1`, `gone` or empty.
@@ -92,7 +92,7 @@ pub struct Remote {
 
 /// A line's URL before its marker (` (fetch)` or ` (push)`), with one ` [<filter>]` allowed
 /// after the marker: git 2.37+ writes a partial clone's fetch line as
-/// `origin\t<url> (fetch) [blob:none]` (FED5). None when the line has anything else after it.
+/// `origin\t<url> (fetch) [blob:none]`. None when the line has anything else after it.
 pub fn url_before(rest: &str, marker: &str) -> Option<String> {
     if let Some(url) = rest.strip_suffix(marker) {
         return Some(url.to_string());

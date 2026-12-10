@@ -1,4 +1,4 @@
-//! Finding git.exe (SPEC section 1): found, never bundled. On a worker at start: the PATH of the
+//! Finding git.exe: found, never bundled. On a worker at start: the PATH of the
 //! environment Windows builds for this user now (`CreateEnvironmentBlock`, so a git installed
 //! after this window opened counts), searched for `git.exe` in order the way `where.exe` does,
 //! but never in the current folder and never through a relative PATH entry (a `git.exe` planted
@@ -29,7 +29,7 @@ pub enum Found {
     Missing,
     /// It is there but `--version` failed or said something else: why.
     Broken { exe: PathBuf, why: String },
-    /// The command line's judged look (`find_in` with `walk::Reach::Here`, B-Repos-1): this
+    /// The command line's judged look (`find_in` with `walk::Reach::Here`): this
     /// candidate is on another machine, reached through a link, named oddly or not walkable, so it
     /// was neither looked at further nor started, and no later candidate was used instead (the
     /// window would have used this one). `why`: a `discover::Off` word (`off_machine`, `link`,
@@ -185,7 +185,7 @@ fn candidates(chosen: Option<&Path>) -> (Vec<PathBuf>, bool) {
     (order, chosen.is_some())
 }
 
-/// What the command line's look at one git.exe candidate says (B-Repos-1, REPOS3-N-3).
+/// What the command line's look at one git.exe candidate says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Judged {
     /// A plain file held by the guard's walk (`walk::hold`: the path rule with no server, a
@@ -221,7 +221,7 @@ pub fn judged(p: &Path) -> Judged {
 
 /// `find` with a reach, and the candidates passed over with why. `Ask` is `find`. `Here` (the
 /// command line) judges each candidate before anything stats or starts it (`judged`): one passed
-/// over is never started (REPOS3-N-3); one judged bad ends the search (`Found::Refused`), since the
+/// over is never started; one judged bad ends the search (`Found::Refused`), since the
 /// window would have run it, so no later git is used in its place; the first held file is asked
 /// its version by its proved plain path. The git chosen in the window is the person's explicit
 /// choice: anything but nothing there (or a folder, as the window passes over) ends the search.

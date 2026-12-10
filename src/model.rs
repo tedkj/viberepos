@@ -1,4 +1,4 @@
-//! The rows (SPEC sections 4 and 6), pure: what each column says, the filters and their counts,
+//! The rows, pure: what each column says, the filters and their counts,
 //! the sort (ranks made once, a total order), the status line and the detail panel's lines.
 //! Every word the window, the copies and the CSV show is made here; text from outside is cleaned
 //! on the way.
@@ -50,7 +50,7 @@ pub struct Row {
 pub struct View {
     /// Now, Unix seconds.
     pub now: i64,
-    /// The user's GitHub login (unused since the public hint went, copy-ux M9).
+    /// The user's GitHub login (unused since the public hint went).
     pub login: Option<String>,
     /// git was not found: every row says so.
     pub git_missing: bool,

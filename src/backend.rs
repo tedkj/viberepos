@@ -18,11 +18,11 @@ pub trait Backend: Send + Sync {
     fn walk(&self, roots: &[PathBuf], cancel: &AtomicBool, progress: &dyn Fn(&Progress)) -> Walked;
     fn read(&self, git: &Git, found: &Found) -> Info;
     fn fetch(&self, git: &Git, found: &Found) -> Outcome;
-    /// The GitHub login the user's git config names (unused since the public hint went, copy-ux M9).
+    /// The GitHub login the user's git config names (unused since the public hint went).
     fn login(&self, git: &Git) -> Option<String>;
 }
 
-/// The usual places, in order (SPEC section 2).
+/// The usual places, in order.
 pub fn candidates(profile: Option<&Path>) -> Vec<PathBuf> {
     let mut v = vec![PathBuf::from("C:\\Projects")];
     if let Some(p) = profile {

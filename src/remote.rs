@@ -1,11 +1,11 @@
-//! Remote URLs (SPEC section 4), pure: https, http, ssh://, git://, scp-like `user@host:path`,
+//! Remote URLs, pure: https, http, ssh://, git://, scp-like `user@host:path`,
 //! `file://`, a plain path, parsed into host and path. Credentials are never shown or copied: the
 //! user info (and a query string, where a token can hide too) is gone from every URL VibeRepos
 //! shows ("https://github.com/x/y.git", never "https://tok@..."). One that cannot be parsed is
 //! shown cleaned and without anything before an `@`.
 //!
 //! No public/private word: VibeRepos does not ask GitHub, and a repo's name says nothing about
-//! its visibility (the old `-pub` naming rule was one user's convention, copy-ux M9).
+//! its visibility (the old `-pub` naming rule was one user's convention).
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {

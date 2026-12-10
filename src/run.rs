@@ -1,4 +1,4 @@
-//! Every git process (SPEC section 3): started by its full path with `CREATE_NO_WINDOW`, stdin
+//! Every git process: started by its full path with `CREATE_NO_WINDOW`, stdin
 //! the NUL device, in a job object of its own with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (git's own
 //! children go with it), stdout and stderr read up to their caps (16 MiB, 64 KiB), killed after
 //! its time. The child inherits exactly its three handles (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`):
@@ -61,7 +61,7 @@ pub struct Spec<'a> {
 // ---------- the environment and the arguments (pure) ----------
 
 /// Variables that would make git read or write another repo, index, object store or config
-/// than the one asked for, or trace to a file (SPEC section 3).
+/// than the one asked for, or trace to a file.
 const SCRUB: [&str; 12] = [
     "GIT_DIR",
     // `git config --list` would read only this file (VibeRepos lists the filters with it).
@@ -88,7 +88,7 @@ const SCRUB_PREFIX: [&str; 3] = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_", "GIT_TR
 /// `GIT_ASKPASS` and `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE=never`): no sign-in window opens.
 pub fn git_env(base: impl IntoIterator<Item = (OsString, OsString)>, ceiling: Option<&Path>, fetch: bool) -> Vec<(OsString, OsString)> {
     // `NoDefaultCurrentDirectoryInExePath`: git runs in the repo (`-C`), and a program it or its
-    // children start by a bare name is never looked for in that folder (REPOS-N-7).
+    // children start by a bare name is never looked for in that folder.
     let mut set: Vec<(&str, OsString)> = vec![
         ("GIT_OPTIONAL_LOCKS", "0".into()),
         ("GIT_TERMINAL_PROMPT", "0".into()),
@@ -124,8 +124,8 @@ pub const LFS_OFF: [&str; 8] = ["-c", "filter.lfs.clean=", "-c", "filter.lfs.smu
 /// `git -C <repo> -c core.unsetenvvars=PERL5LIB -c core.fsmonitor=false -c core.hooksPath=<none>
 /// -c core.untrackedCache=false -c status.submoduleSummary=false <LFS_OFF> <overrides> <command>`.
 /// `status.submoduleSummary` set in a repo's config would make status start `git submodule
-/// summary` inside a submodule (REPOS-R-6). `core.unsetenvvars` (Git for Windows: the variables
-/// it removes before it starts a child) pinned to Git for Windows' own default (REPOSP-N-1): a
+/// summary` inside a submodule. `core.unsetenvvars` (Git for Windows: the variables
+/// it removes before it starts a child) pinned to Git for Windows' own default: a
 /// repo's config naming `GIT_CONFIG_PARAMETERS` there would strip every `-c` here from git's
 /// children (a `fetch --all` of two remotes, a status in a submodule), which then ran the repo's
 /// hooks and fsmonitor. The window's calls and the command line's alike; the critical ones also

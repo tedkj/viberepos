@@ -1,4 +1,4 @@
-//! Portable mode, for a USB stick (SPEC section 7; VibePrint's, copied). Decided at start, before
+//! Portable mode, for a USB stick (VibePrint's, copied). Decided at start, before
 //! any prefs are read: VibeRepos is portable when a file named `portable` (exactly, any case, no
 //! extension; a folder does not count) sits next to the exe, or the exe's volume is removable
 //! (`GetDriveTypeW` DRIVE_REMOVABLE, or its disk reports a USB, SD or MMC bus through

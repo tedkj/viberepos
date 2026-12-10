@@ -1,11 +1,11 @@
-//! Finding the repos under the roots (SPEC section 2): VibeSpace's bulk listing
+//! Finding the repos under the roots: VibeSpace's bulk listing
 //! (`GetFileInformationByHandleEx` with `FileIdExtdDirectoryInfo`, `FileIdBothDirectoryInfo`
 //! where a file system lacks it), walked from each root's verbatim `\\?\` form on a worker.
 //!
 //! A root that is itself a junction or symbolic link is followed (it is what the user picked);
 //! inside, name-surrogate reparse points (junctions, symbolic links, mount points) are counted
 //! and not followed, so no loop is possible; other reparse points (OneDrive's folders) are walked,
-//! except an online-only one, whose listing OneDrive would fetch: counted, not opened (X15WFS-9).
+//! except an online-only one, whose listing OneDrive would fetch: counted, not opened.
 //! The walk never enters a `.git` folder or a bare repo, goes on into working trees (nested repos
 //! and submodules are rows of their own), skips the build and package folders the spec names,
 //! goes at most 8 folders below a root and lists at most 200 000 folders per scan. Every path it
@@ -142,7 +142,7 @@ pub fn name_surrogate(tag: u32) -> bool {
     tag & 0x2000_0000 != 0
 }
 
-/// A listed name that is not one plain name (A-Repos-1): empty, `.` or `..`, ending in a dot or a
+/// A listed name that is not one plain name: empty, `.` or `..`, ending in a dot or a
 /// space, over 255 characters, or holding a control character or one of `\ / : * ? " < > |`.
 /// Windows drops a trailing dot or space when it opens a plain path, and so does git (it works in
 /// plain paths, even when handed a `\\?\` one), so a real folder `j.` would be checked while git
@@ -175,7 +175,7 @@ impl Item {
         String::from_utf16(&self.name).is_ok_and(|n| n.eq_ignore_ascii_case(name))
     }
     /// A cloud folder whose listing is not on this disk (OneDrive's online-only folders):
-    /// listing it makes the provider fetch it over the network (X15WFS-9).
+    /// listing it makes the provider fetch it over the network.
     pub fn online(&self) -> bool {
         self.attrs & (ATTR_RECALL_ON_OPEN | ATTR_RECALL_ON_DATA_ACCESS) != 0
     }
@@ -270,7 +270,7 @@ pub fn list(path: &[u16], mode: &Mode) -> Listing {
 }
 
 /// One buffer of a listing into `out`. Every entry is checked against the buffer before it is
-/// read (VibeSpace SPE-5): one that does not fit sets ERROR_INVALID_DATA and stops.
+/// read: one that does not fit sets ERROR_INVALID_DATA and stops.
 fn parse(buf: &[u64], class: i32, out: &mut Listing) -> bool {
     use windows_sys::Win32::Storage::FileSystem::{FILE_ID_BOTH_DIR_INFO, FILE_ID_EXTD_DIR_INFO};
     let size = buf.len() * 8;
@@ -318,7 +318,7 @@ fn parse(buf: &[u64], class: i32, out: &mut Listing) -> bool {
 // ---------- the command line's hold on a place (cli_guard's walk) ----------
 
 /// The path rule's places with no server at all: a share is never taken (the command line's
-/// reads of a repo's files, the folder git runs in, a git.exe candidate: B-Repos-1). The shared
+/// reads of a repo's files, the folder git runs in, a git.exe candidate). The shared
 /// guard's own.
 pub use crate::cli_guard::NoServers;
 
@@ -346,7 +346,7 @@ fn off_of(r: crate::cli_guard::WalkRefusal) -> crate::discover::Off {
     }
 }
 
-/// A place on this PC the command line holds by identity (A-Repos-1, B-Repos-1): walked from the
+/// A place on this PC the command line holds by identity: walked from the
 /// drive down by the guard, every step opened as itself (no link followed, no name with a trailing
 /// dot or space, no cloud placeholder), and its plain path (`path`) proved to name exactly that
 /// place, so a program that only takes plain paths (git) is handed the place that was checked.
@@ -383,7 +383,7 @@ impl Held {
     /// `holds`, keeping the new walk: its last folder's handle (opened as itself, shared for
     /// reading, writing and deleting) stays open for as long as the caller keeps the `Walked`.
     /// NTFS then refuses to rename or move that folder or any folder above it, so the place cannot
-    /// be swapped while a program runs there (`read::Ctx::output`, REPOS3-N-4). None: not the same.
+    /// be swapped while a program runs there (`read::Ctx::output`). None: not the same.
     pub fn reprove(&self) -> Option<crate::cli_guard::Walked> {
         self.walked.rewalk().ok()
     }
@@ -457,10 +457,10 @@ pub struct Walked {
     pub folders: u64,
     /// Name-surrogate reparse points not followed.
     pub links: u64,
-    /// Online-only cloud folders not opened (X15WFS-9).
+    /// Online-only cloud folders not opened.
     pub online: u64,
     /// Folders not looked in because their name is not one plain name (`odd_name`: a trailing dot
-    /// or space, ...), by both walks (A-Repos-1; the window's since window round 1).
+    /// or space, ...), by both walks.
     pub odd_names: u64,
     /// Folders that could not be read (below the roots).
     pub unreadable: u64,
@@ -560,8 +560,8 @@ fn walk_with(roots: &[PathBuf], max_depth: usize, first_only: bool, reach: Reach
         let root = normalize_root(root);
         let shown_root = crate::text::shown_path(&root);
         // The window's root with such a name on its way: listed as itself, but git would work in
-        // another folder (window round 1). Not walked, and counted with the folders passed over
-        // for the same reason (round 2, L2: it was read fine, so it is no root that "could not be
+        // another folder. Not walked, and counted with the folders passed over
+        // for the same reason (it was read fine, so it is no root that "could not be
         // read"). The command line's hold refuses each repo there as `odd_name`.
         if reach == Reach::Ask && root.components().any(|c| matches!(c, std::path::Component::Normal(n) if odd_name(&units(Path::new(n))))) {
             w.odd_names += 1;
@@ -648,7 +648,7 @@ fn walk_with(roots: &[PathBuf], max_depth: usize, first_only: bool, reach: Reach
                         // A folder git would reach by another name (a trailing dot or space
                         // dropped: `j.` is listed here, git works in `j` beside it, whose config
                         // nobody checked) is not looked in, and counted. Both reaches (the window's
-                        // since window round 1: git cannot read a repo in such a folder anyway).
+                        // too: git cannot read a repo in such a folder anyway).
                         Sub::Walk if odd_name(&it.name) => {
                             w.odd_names += 1;
                             continue;
@@ -688,7 +688,7 @@ pub fn examine(folder: &Path, items: &[Item]) -> Option<(Kind, Option<PathBuf>, 
 }
 
 /// `examine` with a reach: `Here` follows a `.git` that is a link only when it is a junction onto a
-/// folder of this PC (LOOSEN row 13, as the window does; the read then holds the folder it leads
+/// folder of this PC (as the window does; the read then holds the folder it leads
 /// to), and never opens a path its `.git` file names off this machine.
 pub fn examine_in(folder: &Path, items: &[Item], reach: Reach) -> Option<(Kind, Option<PathBuf>, Option<PathBuf>)> {
     if let Some(dot) = items.iter().find(|i| i.is(".git")) {
@@ -747,8 +747,8 @@ fn unc_probe() -> (Probe, Duration) {
 static WAITING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// Where a path the repo's own files name (a gitdir, an include, a common folder) leads, told
-/// before anything opens it, from what the path resolves to rather than how it is spelled
-/// (IN-VibeRepos-2, RIN4-1). Reads no file: the full path by name (GetFullPathNameW), the drive's
+/// before anything opens it, from what the path resolves to rather than how it is spelled.
+/// Reads no file: the full path by name (GetFullPathNameW), the drive's
 /// DOS device (QueryDosDeviceW) and type (GetDriveTypeW), and the attributes of each part on the
 /// way, from the drive down, never through a link.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -773,7 +773,7 @@ fn place_in(p: &Path, depth: usize) -> Place {
     use std::path::{Component, Prefix};
     // `\??\` (or `/??/`) is the NT namespace: CreateFileW and File::open hand it on as it is
     // (`\??\UNC\host\...` goes to the redirector), while GetFullPathNameW reads it as a folder on
-    // the current drive. So it is a device path, whatever follows (review RF4-2).
+    // the current drive. So it is a device path, whatever follows.
     let head: Vec<u16> = p.as_os_str().encode_wide().take(4).collect();
     let slash = |c: u16| c == u16::from(b'\\') || c == u16::from(b'/');
     if head.len() == 4 && slash(head[0]) && head[1] == u16::from(b'?') && head[2] == u16::from(b'?') && slash(head[3]) {
@@ -812,7 +812,7 @@ enum Target {
 fn dos_target(t: &str) -> Target {
     if let Some(rest) = t.strip_prefix(r"\??\") {
         // `subst` makes only `X:\...` or `UNC\...`; anything else after `\??\` (a DefineDosDevice
-        // target such as `GLOBALROOT\...` or a volume name) is not known to be local (RF4-3).
+        // target such as `GLOBALROOT\...` or a volume name) is not known to be local.
         if rest.get(..4).is_some_and(|u| u.eq_ignore_ascii_case(r"UNC\")) {
             return Target::Subst(PathBuf::from(format!(r"\\{}", &rest[4..])));
         }
@@ -907,7 +907,7 @@ fn reparse_tag(p: &Path) -> Option<u32> {
     ok.then_some(t.ReparseTag)
 }
 
-/// The window's rule for a local path remote (REPOS-N-5, as before the command line): on this
+/// The window's rule for a local path remote (as before the command line): on this
 /// machine, a junction on the way allowed (`place` is `Here`, or its only doubt is links on the way
 /// and every one of them is a junction). A symbolic link, a share, a mapped or unknown drive or a
 /// device path is not.
@@ -991,7 +991,7 @@ fn bounded(server: &str, path: &Path, wait: Duration, probe: Probe) -> Option<Re
 }
 
 /// A path the repo's own files name (an include, a linked worktree's common folder) is asked
-/// the way a gitdir is before anything opens it (IN-VibeRepos-2, RIN4-1): on this machine (by
+/// the way a gitdir is before anything opens it: on this machine (by
 /// `place`) not at all; maybe another machine's UNC_WAIT, one question per key at a time; a
 /// device path is never opened.
 pub fn unc_answers(path: &Path) -> Result<(), NotNow> {
@@ -1040,7 +1040,7 @@ fn git_file_in(folder: &Path, file: &Path, reach: Reach) -> (Kind, Option<PathBu
         match place(&gitdir) {
             Place::Here => {}
             Place::Device => return (Kind::NotOpened(crate::discover::Off::Device), None, None),
-            // Past junctions onto this PC: followed, as the window does (LOOSEN row 13); the
+            // Past junctions onto this PC: followed, as the window does; the
             // command line's read holds the place they lead to (`read::hold_found`).
             Place::Ask(_) if here_through_junctions(&gitdir) => {}
             Place::Ask(_) => return (Kind::NotOpened(crate::discover::Off::OffMachine), None, None),
@@ -1050,7 +1050,7 @@ fn git_file_in(folder: &Path, file: &Path, reach: Reach) -> (Kind, Option<PathBu
     // network's own timeout (about 21 s), so it gets UNC_WAIT. No answer yet is not "broken": a
     // NAS waking its disks is slow, not gone (`reprobe` asks again at the end of the walk).
     // Told by where the path leads (`place`), so a mapped drive or a link on the way is asked
-    // too, and a device path (`\\.\UNC\...`) is never opened (RIN4-1). The command line's reach
+    // too, and a device path (`\\.\UNC\...`) is never opened. The command line's reach
     // got here only for a place on this PC (above): asked directly.
     let attrs = match place(&gitdir) {
         Place::Here => attributes(&gitdir),
@@ -1085,7 +1085,7 @@ fn git_file_in(folder: &Path, file: &Path, reach: Reach) -> (Kind, Option<PathBu
 
 /// The common git folder git uses for the git folder `gitdir`: its `commondir` file read as git
 /// reads it, in EVERY git folder (a `.git` folder, a bare repo, a worktree's or a separate git
-/// folder: window round 2, H1, where git loaded `<commondir>\config` while the window judged the
+/// folder: git loaded `<commondir>\config` while the window judged the
 /// `.git` folder's own). Ok(None): no `commondir` (git keeps the git folder itself). Err: the row
 /// to show instead (not there, refused, read otherwise than VibeRepos can be sure of, not asked).
 fn common_of(gitdir: &Path, reach: Reach) -> Result<Option<PathBuf>, (Kind, Option<PathBuf>, Option<PathBuf>)> {

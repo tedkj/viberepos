@@ -1,4 +1,4 @@
-//! A repo's own config, read by VibeRepos itself before any git call (SPEC section 3): a small,
+//! A repo's own config, read by VibeRepos itself before any git call: a small,
 //! strict reader of git's INI format, for untrusted files. Git runs programs a repo's config
 //! names (filters on status, ssh and credential helpers on fetch), so VibeRepos looks first and
 //! switches the filters off (`-c filter.<driver>.clean=` ...) or does not fetch at all.
@@ -271,7 +271,7 @@ pub struct Loaded {
     /// When `off` came from an include: its key (`include.path`, `includeIf.<condition>.path`).
     pub off_key: Option<&'static str>,
     /// The include files read (as the path that was opened): the command line holds them while
-    /// git runs (REPOSP-N-4).
+    /// git runs.
     pub included: Vec<PathBuf>,
 }
 
@@ -315,7 +315,7 @@ pub fn read_capped(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
     })
 }
 
-/// The command line's read of a file in a repo's folders (A-Repos-1): its folder walked from the
+/// The command line's read of a file in a repo's folders: its folder walked from the
 /// drive down by the guard (`walk::hold`'s first walk: the path rule with no server, each step
 /// opened as itself, a junction onto this PC judged by its target, nothing else followed, no name
 /// ending in a dot or a space), and the file opened through that held folder
@@ -434,14 +434,14 @@ fn load_file(path: &Path, home: Option<&Path>, depth: usize, reach: crate::walk:
         let include = e.key == "path" && (e.section == "include" && e.sub.is_none() || e.section == "includeif" && e.sub.is_some());
         let target = if include { e.value.clone() } else { None };
         // Checked at each entry too: a parent's entries after an include come on top of the
-        // child's, so the check above alone is not a total (RIN4-2).
+        // child's, so the check above alone is not a total.
         if out.entries.len() >= MAX_ENTRIES {
             out.problem = Some(format!("includes hold more than {MAX_ENTRIES} entries at {}", crate::text::shown_path(path)));
             break;
         }
         let key = if e.section == "include" { "include.path" } else { "includeIf.<condition>.path" };
         out.entries.push(e);
-        // An include git reads from the folder IT runs in (window round 2, H2: `C:evil.cfg`, a
+        // An include git reads from the folder IT runs in (`C:evil.cfg`, a
         // drive with no folder, and `/x`, a root with no drive; measured, git 2.53): VibeRepos
         // cannot be sure which file that is, so the repo is not read.
         if let Some(t) = target.as_deref()
@@ -455,7 +455,7 @@ fn load_file(path: &Path, home: Option<&Path>, depth: usize, reach: crate::walk:
         {
             // An include that may be on another machine (by where it leads: a share, a
             // mapped drive, a link on the way) is asked the way a gitdir is; a device path
-            // is never opened (IN-VibeRepos-2, RIN4-1). The command line's reach follows one on
+            // is never opened. The command line's reach follows one on
             // this PC (a junction on the way judged by where it leads, the file read through the
             // guard's walk) and never asks one elsewhere: the repo is then not opened, the
             // include's key named as data.
@@ -529,8 +529,8 @@ impl Loaded {
         out
     }
 
-    /// The settings that name a program git would run on fetch (SPEC section 3, and a few more:
-    /// DECISIONS.md): `core.sshCommand`, `core.gitProxy`, `core.askPass`,
+    /// The settings that name a program git would run on fetch:
+    /// `core.sshCommand`, `core.gitProxy`, `core.askPass`,
     /// `core.alternateRefsCommand`, `credential.helper` (also per URL), `remote.<name>.uploadpack`
     /// and `remote.<name>.vcs` (a remote helper by name). An empty value names none.
     pub fn fetch_commands(&self) -> Vec<String> {
@@ -546,7 +546,7 @@ impl Loaded {
                 ("core", false, "alternaterefscommand") => "core.alternateRefsCommand",
                 // Git for Windows: the variables removed before git starts a child; naming the
                 // ones that carry the overrides would hand the children the repo's own programs
-                // (REPOSP-N-1; every call pins it too: `run::UNSETENVVARS`).
+                // (every call pins it too: `run::UNSETENVVARS`).
                 ("core", false, "unsetenvvars") => "core.unsetenvvars",
                 ("credential", _, "helper") => "credential.helper",
                 ("remote", true, "uploadpack") => "remote.<name>.uploadpack",
@@ -571,12 +571,12 @@ impl Loaded {
     /// `fetch.bundleURI`, `transfer.bundleURI`, `remote.<name>.url` that names a program or another
     /// machine as a file share (`url_form`: `Refused`; plain http and git:// are the caller's to
     /// judge by its reach), `remote.<name>.fetch` writing outside `refs/remotes/` (`refspec_ok`:
-    /// a forced tag refspec overwrites local tags, and with prune deletes them, REPOS-N-3),
+    /// a forced tag refspec overwrites local tags, and with prune deletes them),
     /// `remote.<name>.pruneTags` / `fetch.pruneTags` set true (deletes local tags), any
     /// `remotes.<group>` (a remote group: a fetch by that name fetches members nothing judged,
     /// `REMOTE_GROUP`), and a remote
-    /// section without a `url` (git would take its URL from a legacy file or its name,
-    /// REPOS-N-8). A local path remote is judged by where it leads by the caller
+    /// section without a `url` (git would take its URL from a legacy file or its name).
+    /// A local path remote is judged by where it leads by the caller
     /// (`read::check_config_in`), which this pure reader cannot.
     pub fn fetch_settings(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
@@ -595,7 +595,7 @@ impl Loaded {
                 ("remote", true, "fetch") if !refspec_ok(v.unwrap_or("")) => "remote.<name>.fetch",
                 ("remote", true, "prunetags") if parse_bool(v) != Some(false) => "remote.<name>.pruneTags",
                 ("fetch", false, "prunetags") if parse_bool(v) != Some(false) => "fetch.pruneTags",
-                // A remote group (review H2): `git fetch <name>` takes a group of that name FIRST
+                // A remote group: `git fetch <name>` takes a group of that name FIRST
                 // and fetches its members (paths, URLs, other groups, itself: without end), none
                 // of which `git remote -v` lists or anything judges.
                 ("remotes", _, _) => REMOTE_GROUP,
@@ -622,7 +622,7 @@ impl Loaded {
 
     /// A partial clone (`extensions.partialClone`, or any `remote.<name>.promisor` true): a read
     /// may fetch the objects it lacks from that remote, through the programs its config names,
-    /// unless git honours `GIT_NO_LAZY_FETCH` (2.44 and newer; REPOS-N-2).
+    /// unless git honours `GIT_NO_LAZY_FETCH` (2.44 and newer).
     pub fn promisor(&self) -> bool {
         self.entries.iter().any(|e| (e.section == "extensions" && e.sub.is_none() && e.key == "partialclone" && e.value.as_deref().is_some_and(|v| !v.trim().is_empty())) || (e.section == "remote" && e.sub.is_some() && e.key == "promisor" && parse_bool(e.value.as_deref()) == Some(true)))
     }
@@ -740,7 +740,7 @@ pub fn url_form(raw: &str) -> UrlForm {
             let p = &u.path;
             if let Some(rest) = s.get(..7).filter(|x| x.eq_ignore_ascii_case("file://")).map(|_| &s[7..]) {
                 // git URL-decodes a `file://` URL before it opens it (`%6A` is `j`, `j%2E` is
-                // `j.`, which Windows opens as `j`): judged as git will open it (window round 1),
+                // `j.`, which Windows opens as `j`): judged as git will open it,
                 // never by the escaped text. Not text, or a control character once decoded: refused.
                 let Some(decoded) = percent_decoded(rest) else { return UrlForm::Refused };
                 if decoded.chars().any(|c| c.is_control()) {
@@ -790,7 +790,7 @@ fn percent_decoded(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// What the command line makes of a remote URL that names a place on this PC (REPOS3-N-1).
+/// What the command line makes of a remote URL that names a place on this PC.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HereLocal {
     /// Not a local spelling: https, ssh, plain http, git:// (judged by `url_form`).
@@ -801,7 +801,7 @@ pub enum HereLocal {
     Refused,
 }
 
-/// The command line's local-remote rule (REPOS3-N-1, default deny): of the spellings git takes for
+/// The command line's local-remote rule (default deny): of the spellings git takes for
 /// a repository on this PC, only those whose text git opens exactly as written, so the folder
 /// judged is the folder git fetches from. Measured with git 2.53:
 /// - accepted: an absolute drive path (`X:\a\b`, `X:/a/b`, mixed) and `file:///X:/a/b`, each part a
@@ -827,7 +827,7 @@ pub fn here_local(raw: &str) -> HereLocal {
         UrlForm::Refused => return HereLocal::Refused,
         UrlForm::Local(_) => {}
     }
-    // Only the exact lower-case scheme (REPOS3-N-7): git takes `FILE://...` as the remote helper
+    // Only the exact lower-case scheme: git takes `FILE://...` as the remote helper
     // `FILE` (`git-remote-FILE`).
     let path = match s.strip_prefix("file:///") {
         Some(rest) => rest,
@@ -847,7 +847,7 @@ pub fn here_local(raw: &str) -> HereLocal {
     HereLocal::Path(PathBuf::from(format!("{}:\\{}", &path[..1], parts.join("\\"))))
 }
 
-/// The one transport git may use for a remote URL the command line took (REPOS3-N-5, the net):
+/// The one transport git may use for a remote URL the command line took (the net):
 /// `file` for a local path it took (`here_local`), `https` or `ssh` for a network URL
 /// (`UrlForm::Network`), `http` or `git` for plain http and git:// to a host (`UrlForm::Plain`,
 /// fetched as the window fetches them); None for anything the command line never fetches. Handed
@@ -866,7 +866,7 @@ pub fn here_protocol(raw: &str) -> Option<&'static str> {
     }
 }
 
-/// A path part Windows reads as a device (REPOS3-N-5): `CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`,
+/// A path part Windows reads as a device: `CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`,
 /// `LPT0`-`LPT9` (and `COM¹²³`/`LPT¹²³`), `CONIN$`, `CONOUT$`, in any case, alone or with an
 /// extension, with any spaces before the extension (`nul .txt`). Git for Windows'
 /// `is_valid_win32_path` rejects such a part, and then takes a drive path for an ssh host (the
@@ -880,7 +880,7 @@ pub fn reserved_name(part: &str) -> bool {
 /// A fetch refspec that writes only remote-tracking refs: `[+]src[:dst]` whose `dst` is empty or
 /// absent (FETCH_HEAD only) or under `refs/remotes/`, without `..`, `@{`, a control character or a
 /// space; a negative refspec (`^...`) writes nothing. Tags still arrive by git's auto-follow,
-/// which never overwrites one (REPOS-N-3: a `refs/tags/` destination could).
+/// which never overwrites one (a `refs/tags/` destination could).
 pub fn refspec_ok(spec: &str) -> bool {
     let s = spec.trim();
     if s.chars().any(|c| c.is_control() || c == ' ') {
