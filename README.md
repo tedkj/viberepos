@@ -132,7 +132,7 @@ A real run on scratch repos, trimmed where it says `...`:
 > VibeRepos-cli.exe scan --root C:\Scratch\live --only dirty
 {
   "app": "viberepos",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "contract": 2,
   "elevated": false,
   "command": "scan",
@@ -209,7 +209,7 @@ Source Developer Ted Kenneth Johansen" (the certificate's name): right-click the
 › Digital Signatures. Compare the installer's SHA-256 with the one on the release page:
 
 ```powershell
-Get-FileHash .\VibeRepos_0.2.4_x64-setup.exe
+Get-FileHash .\VibeRepos_0.2.5_x64-setup.exe
 ```
 
 Builds are not reproducible yet. The hash and the signature show that your download is the
