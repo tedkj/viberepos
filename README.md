@@ -215,6 +215,11 @@ Get-FileHash .\VibeRepos_0.2.3_x64-setup.exe
 Builds are not reproducible yet. The hash and the signature show that your download is the
 published file. They do not show that it was built from this source.
 
+There is a portable copy too, `VibeRepos_<version>_x64-portable.zip`, on the same release page: the
+same two signed exes with a file named `portable` beside them, and no installer. Unzip it anywhere
+and start `VibeRepos.exe`; it keeps what it saves in `VibeRepos-data` next to the exe. Its SHA-256 is in
+`SHA256SUMS.txt` as well.
+
 ## Building from source
 
 You need Rust 1.99.1 on Windows (the MSVC target). `rust-toolchain.toml` pins that version, so
