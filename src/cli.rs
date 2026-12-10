@@ -354,6 +354,8 @@ pub struct Home {
     pub paths: crate::host::Paths,
     /// A portable copy's drive letter (`?:\x` roots are on it).
     pub portable_drive: Option<char>,
+    /// A portable copy's exe folder: its `VibeRepos-data` is made right before the first write.
+    pub portable: Option<PathBuf>,
     /// The other place the window's folders could be (installed or portable): never written into.
     pub also: Vec<PathBuf>,
 }
@@ -447,6 +449,20 @@ impl Services {
     fn saved(&self) -> &Saved {
         self.saved.get_or_init(|| read_saved(self))
     }
+
+    /// Right before the first write into a portable copy's folders: `VibeRepos-data` made, the one
+    /// folder above the data folders that the shared library does not make. A failure to make it
+    /// is left to the write that follows, which refuses in its own words (a write-protected
+    /// stick). A link at that name is refused here: the library would go through it.
+    fn make_data_root(&self) -> Result<(), Failure> {
+        if let Some(dir) = &self.home.portable {
+            let _ = crate::portable::make_data_root(dir);
+            if crate::portable::data_root_is_link(dir) {
+                return Err(Failure::refused("VibeRepos-data beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done.", "link"));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The app's own folders, as the window takes them: the profile's (named without Windows opening
@@ -462,13 +478,13 @@ pub fn folders() -> Home {
     let beside = dir.as_deref().map(crate::portable::paths);
     #[allow(unused_mut)]
     let mut home = match &portable {
-        Some(d) => Home { paths: crate::portable::paths(d), portable_drive: crate::portable::drive_of(&exe), also: vec![installed.config.clone(), installed.local_data.clone()] },
-        None => Home { paths: installed, portable_drive: None, also: beside.map(|b| vec![b.config, b.local_data]).unwrap_or_default() },
+        Some(d) => Home { paths: crate::portable::paths(d), portable_drive: crate::portable::drive_of(&exe), portable: Some(d.clone()), also: vec![installed.config.clone(), installed.local_data.clone()] },
+        None => Home { paths: installed, portable_drive: None, portable: None, also: beside.map(|b| vec![b.config, b.local_data]).unwrap_or_default() },
     };
     // Live checks only: a dev home stands in for the profile's folders. Never in a shipped build.
     #[cfg(feature = "dev-hooks")]
     if let Some(h) = std::env::var_os("VIBEREPOS_DEV_HOME").map(PathBuf::from) {
-        home = Home { paths: crate::host::Paths { config: h.join("config"), local_data: h.join("local") }, portable_drive: None, also: Vec::new() };
+        home = Home { paths: crate::host::Paths { config: h.join("config"), local_data: h.join("local") }, portable_drive: None, portable: None, also: Vec::new() };
     }
     home
 }
@@ -2370,6 +2386,7 @@ fn start_job(job: &Job, copy: Vec<OsString>, call: &Call, svc: &Services) -> Res
             }
         }
     }
+    svc.make_data_root()?;
     let cfg = svc.runs_config();
     let host = RunHost { svc };
     let from = svc.iso((svc.now_ms)()).unwrap_or_default();
