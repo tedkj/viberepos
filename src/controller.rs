@@ -862,6 +862,9 @@ impl App {
             st.rows.clear();
             st.walked = None;
             st.selected = None;
+            // Reads still out belong to the old scan and are dropped: none is awaited now.
+            st.reading = 0;
+            st.read_at = None;
             drop(st);
             self.render();
             return;
