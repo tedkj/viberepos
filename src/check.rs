@@ -485,7 +485,10 @@ pub fn files_row(running: &str, local: &Local, list: &List) -> Row {
     let fix = if local.portable { "Get a fresh copy from the website; your settings stay." } else { "Reinstall it from the website; your settings stay." };
     // The command line only where this release lists it: a list without it (every release
     // before it) compares exactly what it compared before, whatever is on disk.
-    let files: Vec<&File> = local.files.iter().filter(|f| f.name != CLI || entry.contains_key(CLI)).collect();
+    // A portable copy's command line is compared when it is there; the exe alone on a stick is a
+    // portable copy too, so one that is not there is no fault, only said.
+    let cli_absent = local.portable && local.files.iter().any(|f| f.name == CLI && f.hash == Hash::Missing);
+    let files: Vec<&File> = local.files.iter().filter(|f| f.name != CLI || (entry.contains_key(CLI) && !cli_absent)).collect();
     let mut differ = Vec::new();
     let mut missing = Vec::new();
     let mut unreadable = Vec::new();
@@ -535,7 +538,9 @@ pub fn files_row(running: &str, local: &Local, list: &List) -> Row {
         return row(Dot::Warn, format!("The release list has nothing for {} in {running}, so it wasn't compared.", and(&unlisted)));
     }
     match files.as_slice() {
+        [one] if cli_absent && entry.contains_key(CLI) => row(Dot::Ok, format!("{} matches release {running}. No {CLI} beside it, so only the exe was compared.", one.name)),
         [one] => row(Dot::Ok, format!("{} matches release {running}.", one.name)),
+        [exe, cli] if local.portable => row(Dot::Ok, format!("{} and {} match release {running}.", exe.name, cli.name)),
         // A loose copy whose command line is beside it and listed: both were compared.
         [exe, _, cli] if loose && cli.hash != Hash::Missing => row(Dot::Ok, format!("{} and {} match release {running}. No uninstaller beside them, so only those two were compared.", exe.name, cli.name)),
         [exe, ..] if loose => row(Dot::Ok, format!("{} matches release {running}. No uninstaller beside it, so only the exe was compared.", exe.name)),
