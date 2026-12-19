@@ -101,7 +101,7 @@ pub fn words(stderr: &str) -> String {
 
 const HOST_KEY: &[&str] = &["Host key verification failed", "REMOTE HOST IDENTIFICATION HAS CHANGED", "host key is known", "No matching host key"];
 const SIGN_IN: &[&str] = &["Authentication failed", "terminal prompts disabled", "could not read Username", "could not read Password", "unable to get password", "unable to get username", "Permission denied (publickey", "Invalid username or password", "HTTP Basic: Access denied", "returned error: 401", "returned error: 403"];
-const UNREACHABLE: &[&str] = &["Could not resolve host", "Could not resolve hostname", "Connection timed out", "Connection refused", "Failed to connect", "Network is unreachable", "No route to host", "timed out", "Couldn't connect to server", "unable to access"];
+const UNREACHABLE: &[&str] = &["Could not resolve host", "Could not resolve hostname", "Connection timed out", "Connection refused", "Failed to connect", "Network is unreachable", "No route to host", "timed out", "Couldn't connect to server"];
 const NOT_FOUND: &[&str] = &["Repository not found", "does not appear to be a git repository", "repository not found", "not found", "does not exist"];
 /// Another git (the window's Fetch all, a terminal) holds a ref's lock, or a killed one left it.
 const LOCKED: &[&str] = &["cannot lock ref", "Unable to create", ".lock': File exists", "Another git process seems to be running"];
