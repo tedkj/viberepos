@@ -118,7 +118,7 @@ A repo whose working tree holds, at any depth, a nested `.git` file that does no
 `gitdir: <path>` (`git_file`) or names a place outside the repo, or whose `core.worktree` names
 another folder, is not opened (`elsewhere`). A working tree too big to look through first (100 000
 folders or 20 seconds) is read without its untracked files (`untracked` null, `untracked_why`
-`sweep_cap`). A remote's
+`sweep_cap`) and is never called clean: with nothing else to say its state is `attention`. A remote's
 host name of one label (no dot, such as `nas`) may go out by LLMNR or mDNS to every device on the
 local network, as for any app on this PC.
 

@@ -118,7 +118,7 @@ const SCAN: Cmd = Cmd {
     purpose: "Every git repository under VibeRepos' saved roots (or the folders you give): branch, changes, stashes, ahead and behind, an operation half done, last commit and fetch, remote. The window's table.",
     options: &[
         Opt { name: "--root", kind: Kind::Repeat(ROOTS_MAX), ty: Type::Path, default: Def::None, meaning: "Look here instead of the saved roots (a folder; given again for more, at most 64). Walked at most 8 folders deep, never through a link, never past 200 000 folders." },
-        Opt::value("--only", Type::Words(&["all", "dirty", "unpushed", "behind", "no-remote", "attention", "errors"]), Def::Text("all"), "List only these repos: dirty (changes), unpushed (commits its remote does not have; a repo with no remote at all is under no-remote), behind (its upstream has commits it lacks, as of the last fetch), no-remote, attention (an operation half done, conflicts, upstream gone) or errors. A repo that could not be read is listed under every filter, as in the window."),
+        Opt::value("--only", Type::Words(&["all", "dirty", "unpushed", "behind", "no-remote", "attention", "errors"]), Def::Text("all"), "List only these repos: dirty (changes), unpushed (commits its remote does not have; a repo with no remote at all is under no-remote), behind (its upstream has commits it lacks, as of the last fetch), no-remote, attention (an operation half done, conflicts, upstream gone, or untracked files not counted) or errors. A repo that could not be read is listed under every filter, as in the window."),
         Opt::value("--name", Type::Text("text"), Def::None, "List only repos whose folder name or path under its root holds this text (any case; at most 200 characters, none below U+0020)."),
         Opt::value("--sort", Type::Words(&["path", "last-commit", "fetched"]), Def::Text("path"), "The order: by root and path, newest commit first, or most recently fetched first."),
         core::limit(1, LIMIT_MAX, LIMIT, "How many repos are listed (after --only, --name and --sort)."),
@@ -133,7 +133,7 @@ const SCAN: Cmd = Cmd {
     examples: &["scan", "scan --only unpushed", "scan --root D:\\Work --only dirty --limit 50", "scan --only attention --sort last-commit --out repos.json", "scan --csv D:\\repos.csv"],
     result: concat!(
         "summary (counts only, and how the scan ended), git { path, version } (null when git was not found: git_problem says why, of missing, too_old, broken, refused), git_refused { path, why } (the git.exe it would have used and did not start: on another machine (off_machine), reached through a link (link), named oddly (odd_name), a device (device) or not walkable (not_checked); else null), git_passed_over [ { path, why } ] (git.exe candidates looked at and never started: a file on the way (not_a_folder), a folder (not_a_file), off this machine (off_machine), a folder that cannot be looked at (unknown_folder); folders without a git.exe are not listed; at most 64), git_passed_over_total, saved (VibeRepos' saved settings: read, none, unreadable, garbled, or not_read when its settings folder is not on this PC: then the saved roots and the chosen git were not used), roots [ { path, given (true for a --root), state (of root_state_values), detail } ], walked { folders, links_not_followed, online_not_opened, odd_names (folders not looked in because their name ends in a dot or a space, which git would read as another folder; the summary says so when there are any), unreadable, ms }, counts { repos, clean, dirty, unpushed, behind, no_remote, attention, errors, not_read } (every repo found, before --only and --name), repos [ ",
-        "{ path (without --private the account's folder masked, X:\\Users\\•••\\..., unless it is under a --root you gave), lossy (the path was not valid Unicode), name (the folder's name, cleaned, at most 200 characters), root (its index in roots), kind (of kind_values), of (a worktree's main repo or a submodule's parent, as path; else null), nested_in (another repo whose working tree holds it; else null), state (of state_values: clean, own_work = changes, not pushed or behind, attention = an operation half done, conflicts or its upstream gone, error, not_read), error (of error_values; null when it was read), git_says (git's first line for read_failed and timed_out, a URL's user part and query removed, at most 200 characters; else null), branch (null when detached or unknown), detached, unborn (no commit yet), commit (the full hash of HEAD; null when unknown), changes { staged, unstaged, untracked, conflicts } (counts; null for a bare repo or when unknown; untracked null with changes.untracked_why sweep_cap (inside changes) when the working tree was too big to look through first, 100 000 folders or 20 seconds: then it is read without untracked files), operation (of operation_values; null when none), stashes, upstream { name, ahead, behind, gone } (null when the branch has none; ahead and behind as of the last fetch), other_unpushed (other local branches with commits that are on no remote), last_commit { at, subject (at most 200 characters) } (null when none or unknown), fetched_at (FETCH_HEAD's time; null when never fetched), fetched (never, at or unknown), remote { name, host, url } (the upstream's remote, else origin, else the first: url without any user part, token or query; a path as path is; null when none), remotes_total, fetch { will, why } (what fetch would do: why of why_values when it would skip), locks [ lock files git left: index.lock, refs/remotes/origin/main.lock, ... ], locks_more, not_allowed (for a repo this command line left unread: what it did not allow, as data: a config key that names a path, such as core.worktree or core.excludesFile, include.path, or a path under the repo; else null), not_allowed_in (when that was found in another git folder than the repo's own, such as a submodule's .git\\modules\\sub or a nested repo's: that folder, as a path under the repo; the repo itself is not opened either; else null) }",
+        "{ path (without --private the account's folder masked, X:\\Users\\•••\\..., unless it is under a --root you gave), lossy (the path was not valid Unicode), name (the folder's name, cleaned, at most 200 characters), root (its index in roots), kind (of kind_values), of (a worktree's main repo or a submodule's parent, as path; else null), nested_in (another repo whose working tree holds it; else null), state (of state_values: clean, own_work = changes, not pushed or behind, attention = an operation half done, conflicts, its upstream gone, or nothing else to say but its untracked files were not counted (changes.untracked_why), error, not_read), error (of error_values; null when it was read), git_says (git's first line for read_failed and timed_out, a URL's user part and query removed, at most 200 characters; else null), branch (null when detached or unknown), detached, unborn (no commit yet), commit (the full hash of HEAD; null when unknown), changes { staged, unstaged, untracked, conflicts } (counts; null for a bare repo or when unknown; untracked null with changes.untracked_why sweep_cap (inside changes) when the working tree was too big to look through first, 100 000 folders or 20 seconds: then it is read without untracked files), operation (of operation_values; null when none), stashes, upstream { name, ahead, behind, gone } (null when the branch has none; ahead and behind as of the last fetch), other_unpushed (other local branches with commits that are on no remote), last_commit { at, subject (at most 200 characters) } (null when none or unknown), fetched_at (FETCH_HEAD's time; null when never fetched), fetched (never, at or unknown), remote { name, host, url } (the upstream's remote, else origin, else the first: url without any user part, token or query; a path as path is; null when none), remotes_total, fetch { will, why } (what fetch would do: why of why_values when it would skip), locks [ lock files git left: index.lock, refs/remotes/origin/main.lock, ... ], locks_more, not_allowed (for a repo this command line left unread: what it did not allow, as data: a config key that names a path, such as core.worktree or core.excludesFile, include.path, or a path under the repo; else null), not_allowed_in (when that was found in another git folder than the repo's own, such as a submodule's .git\\modules\\sub or a nested repo's: that folder, as a path under the repo; the repo itself is not opened either; else null) }",
         " ], repos_total, more, withheld, csv_file (with --csv: the file written; one that could not be written is the error, or csv_error inside it, and the scan's result stays whole). The scan stops itself after 110 seconds (or at 200 000 folders): error partial, state deadline or folder_cap, with what it found so far; start scan has 30 minutes. No saved roots and no --root: refused, state no_roots."
     ),
     notes: &[
@@ -1359,8 +1359,18 @@ fn row_kind(r: &Row) -> &'static str {
     kind_word(&r.found.kind)
 }
 
-fn state_word(r: &Row, v: &View) -> &'static str {
+/// A row's state for the command line: the window's (`model::row_state`), except that a repo read
+/// without its untracked files (the look's cap) is never clean. A new file not yet added is often
+/// the newest work, and nobody counted those here: it needs attention (3) instead.
+fn state_of(r: &Row, v: &View) -> i32 {
     match crate::model::row_state(r, v) {
+        1 if capped(r) => 3,
+        st => st,
+    }
+}
+
+fn state_word(r: &Row, v: &View) -> &'static str {
+    match state_of(r, v) {
         1 => "clean",
         2 => "own_work",
         3 => "attention",
@@ -1563,7 +1573,7 @@ impl Counts {
     fn of(rows: &[Row], v: &View) -> Counts {
         let mut c = Counts { repos: rows.len() as u64, ..Counts::default() };
         for r in rows {
-            let st = crate::model::row_state(r, v);
+            let st = state_of(r, v);
             c.clean += u64::from(st == 1);
             c.attention += u64::from(st == 3);
             c.errors += u64::from(st == 4);
@@ -1676,7 +1686,7 @@ const WITHHELD: &[&str] = &["profile_name", "owner"];
 
 /// Whether a row passes `--only` (an error passes every filter, as in the window) and `--name`.
 fn passes(r: &Row, v: &View, a: &ScanArgs) -> bool {
-    let st = crate::model::row_state(r, v);
+    let st = state_of(r, v);
     let only = match a.only {
         Only::All => true,
         Only::Dirty => r.dirty(),
@@ -1794,8 +1804,12 @@ fn csv_text(g: &Gathered, a: &ScanArgs, svc: &Services) -> String {
     let shown = Shown::new(a.private, &g.given);
     let rows: Vec<&Row> = crate::model::order(&g.rows, a.sort).into_iter().map(|i| &g.rows[i]).filter(|r| passes(r, &v, a)).collect();
     let iso = |t: i64| svc.iso(t * 1000).unwrap_or_default();
-    crate::export::csv_with(&rows, &v, &(svc.csv_format)(), &iso, &|fs| {
+    crate::export::csv_with(&rows, &v, &(svc.csv_format)(), &iso, &|r, fs| {
         fs[0] = shown.text(&fs[0]);
+        // Untracked files that were not counted (the look's cap) are unknown, never 0.
+        if capped(r) {
+            fs[8].clear();
+        }
         // The host column and the URL: the account's folder masked wherever it stands.
         fs[17] = shown.url(&fs[17]);
         fs[18] = shown.url(&shown.text(&fs[18]));
@@ -1878,6 +1892,7 @@ fn show(repo: &OsStr, private: bool, svc: &Services) -> Result<J, Failure> {
         "clean" if row.no_remote() => "Clean. It has no remote, so nothing in it is pushed anywhere.".to_string(),
         "clean" => "Clean and pushed.".to_string(),
         "own_work" => "Has work of its own: changes, commits not pushed, or it is behind.".to_string(),
+        "attention" if crate::model::row_state(&row, &v) == 1 => "Its untracked files were not counted (the working tree is too big to look through first), so it is not called clean. Nothing else in it is changed or waiting to be pushed.".to_string(),
         "attention" => "Needs attention: an operation is half done, there are conflicts, or its upstream is gone.".to_string(),
         _ => "It could not be read.".to_string(),
     };
