@@ -53,7 +53,7 @@ fn main() -> Result<(), slint::PlatformError> {
     #[allow(unused_mut)]
     let mut paths = match &mode {
         viberepos::portable::Mode::Installed => viberepos::host::paths(),
-        viberepos::portable::Mode::Portable { dir } | viberepos::portable::Mode::ReadOnly { dir } => viberepos::portable::paths(dir),
+        viberepos::portable::Mode::Portable { dir } | viberepos::portable::Mode::ReadOnly { dir, .. } => viberepos::portable::paths(dir),
     };
     // Live checks and measurements only: the app's folders in a place of the developer's choosing,
     // so nothing touches the real profile. It wins over portable. Never in a shipped build.
@@ -76,7 +76,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let fetch = std::sync::Arc::new(net::fetch_release_list);
     #[cfg(test)]
     let fetch = std::sync::Arc::new(|_: &str| viberepos::check::Fetched::Failed("a test build has no fetcher".into()));
-    let svc = viberepos::controller::Services::system(mode, viberepos::portable::drive_of(&exe), paths.local_data.clone(), fetch);
+    // A read-only copy names no folder of its own to git (`hooks_base`).
+    let hooks_in = viberepos::portable::hooks_base(&mode, &paths.local_data);
+    let svc = viberepos::controller::Services::system(mode, viberepos::portable::drive_of(&exe), hooks_in, fetch);
     let app = viberepos::controller::App::attach(&ui, prefs, svc);
     if let Some(note) = dropped {
         app.toast(&note, viberepos::ToastKind::Info, None);

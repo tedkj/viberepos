@@ -21,8 +21,10 @@ pub enum Mode {
     Installed,
     /// Portable, settings beside the exe.
     Portable { dir: PathBuf },
-    /// Portable, but the exe's folder cannot be written: settings in memory only.
-    ReadOnly { dir: PathBuf },
+    /// Portable, but nothing is written: settings in memory only. Either the exe's folder cannot
+    /// be written, or `VibeRepos-data`, or `config` or `local` right under it, is a link (`link`:
+    /// the folder that is one), which is never read or written through.
+    ReadOnly { dir: PathBuf, link: Option<PathBuf> },
 }
 
 impl Mode {
@@ -34,7 +36,7 @@ impl Mode {
     pub fn dir(&self) -> Option<&Path> {
         match self {
             Mode::Installed => None,
-            Mode::Portable { dir } | Mode::ReadOnly { dir } => Some(dir),
+            Mode::Portable { dir } | Mode::ReadOnly { dir, .. } => Some(dir),
         }
     }
 }
@@ -203,14 +205,30 @@ pub fn strip_verbatim(units: &[u16]) -> PathBuf {
     }
 }
 
-/// The mode for an exe at `exe` (its final path). A `VibeRepos-data` that is a link makes the copy
-/// read-only: nothing is written through it.
+/// The mode for an exe at `exe` (its final path). A `VibeRepos-data` beside it that is a link, or
+/// that has a link as its `config` or `local`, makes the copy read-only, so nothing is read or
+/// written through it: the settings are then kept in memory only. Looked at here, at start, once.
 pub fn detect(exe: &Path) -> Mode {
     let Some(dir) = exe.parent().map(Path::to_path_buf) else { return Mode::Installed };
     if !(has_marker(&dir) || on_removable(exe)) {
         return Mode::Installed;
     }
-    if !data_root_is_link(&dir) && writable(&dir) { Mode::Portable { dir } } else { Mode::ReadOnly { dir } }
+    match data_link(&dir) {
+        Some(link) => Mode::ReadOnly { dir, link: Some(link) },
+        None if writable(&dir) => Mode::Portable { dir },
+        None => Mode::ReadOnly { dir, link: None },
+    }
+}
+
+/// Where the window names the hooks folder that does not exist (`read::Ctx::new`): the data
+/// folder, as always; for a read-only copy System32, which this user cannot write into. Git looks
+/// in that folder for a hook when a fetch updates refs, so a data folder that is a link (it could
+/// lead to a server) is never named to git.
+pub fn hooks_base(mode: &Mode, local_data: &Path) -> PathBuf {
+    match mode {
+        Mode::ReadOnly { .. } => crate::host::windows_dir(true).unwrap_or_else(|| PathBuf::from("C:\\Windows\\System32")),
+        _ => local_data.to_path_buf(),
+    }
 }
 
 /// The data folder's name beside the exe.
@@ -233,15 +251,22 @@ pub fn make_data_root(dir: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Whether `<dir>\VibeRepos-data` is a link (a junction or a symbolic link). The shared library
-/// takes no link from the data folder down, but this one sits above it, where the library goes
-/// through a junction to a local disk (a profile moved by one works): so the window and the
-/// command line refuse such a link themselves, or anyone holding the stick could send their
-/// writes into another folder.
-pub fn data_root_is_link(dir: &Path) -> bool {
+/// The first of `<dir>\VibeRepos-data`, its `config` and its `local` that is a link (a junction
+/// or a symbolic link), each judged as itself. The shared library takes no link from the data
+/// folder down, but `VibeRepos-data` sits above it, where the library goes through a junction to
+/// a local disk (a profile moved by one works), and the window writes its settings by plain
+/// paths: so the window and the command line refuse such a link themselves, or anyone holding the
+/// stick could send their reads and writes into another folder.
+pub fn data_link(dir: &Path) -> Option<PathBuf> {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    std::fs::symlink_metadata(dir.join(DATA)).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+    let data = dir.join(DATA);
+    [data.clone(), data.join("config"), data.join("local")].into_iter().find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0))
+}
+
+/// Whether `<dir>\VibeRepos-data`, or its `config` or `local` folder, is a link (`data_link`).
+pub fn data_root_is_link(dir: &Path) -> bool {
+    data_link(dir).is_some()
 }
 
 /// The drive letter a path is on (`C` for `C:\x`), None for a share or anything else.

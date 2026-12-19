@@ -1269,6 +1269,7 @@ impl App {
         let data = self.svc.mode.dir().map(|d| crate::text::shown_path(&d.join("VibeRepos-data"))).unwrap_or_default();
         ui.set_portable_tip(s(match &self.svc.mode {
             Mode::Portable { .. } => format!("Settings are kept in {data}. {PORTABLE_TRACE}"),
+            Mode::ReadOnly { link: Some(link), .. } => format!("{} is a link, which VibeRepos does not use: settings are kept until VibeRepos closes. {PORTABLE_TRACE}", crate::text::shown_path(link)),
             Mode::ReadOnly { .. } => format!("{data} cannot be written: settings are kept until VibeRepos closes. {PORTABLE_TRACE}"),
             Mode::Installed => String::new(),
         }));

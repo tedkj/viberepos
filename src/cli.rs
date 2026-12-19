@@ -457,11 +457,24 @@ impl Services {
     fn make_data_root(&self) -> Result<(), Failure> {
         if let Some(dir) = &self.home.portable {
             let _ = crate::portable::make_data_root(dir);
-            if crate::portable::data_root_is_link(dir) {
-                return Err(Failure::refused("VibeRepos-data beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done.", "link"));
-            }
         }
-        Ok(())
+        self.unlinked()
+    }
+
+    /// A portable copy whose `VibeRepos-data`, or its `config` or `local` folder, is a link is
+    /// refused (`portable::data_link`), the folder that is the link named as it sits beside the
+    /// exe: asked before every command that reads or writes the copy's folders (the saved roots,
+    /// the run files, the hooks folder git is told), and again right before the first write. An
+    /// installed copy is never asked: its folders are the profile's, wherever that leads.
+    fn unlinked(&self) -> Result<(), Failure> {
+        let Some(dir) = self.home.portable.as_deref() else { return Ok(()) };
+        match crate::portable::data_link(dir) {
+            Some(link) => {
+                let named = link.strip_prefix(dir).unwrap_or(&link).display().to_string();
+                Err(Failure::refused(format!("{named} beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done."), "link").with_path(&link))
+            }
+            None => Ok(()),
+        }
     }
 }
 
@@ -598,8 +611,9 @@ fn dev(stage: &str) -> bool {
 pub fn run(args: Vec<OsString>, services: impl FnOnce() -> Services) -> i32 {
     let services = || {
         let s = services();
-        // The hooks write into the runs folder: only one on this PC is handed to them.
-        if guard::on_this_pc(&s.home.paths.local_data) {
+        // The hooks write into the runs folder: only one on this PC is handed to them, and never
+        // a portable copy's behind a link.
+        if guard::on_this_pc(&s.home.paths.local_data) && s.unlinked().is_ok() {
             let _ = RUNS_DIR.set(s.runs());
         }
         s
@@ -649,7 +663,15 @@ pub fn execute(args: &[OsString], svc: &Services) -> (String, i32) {
         }
         line(p, &cwd)
     };
-    core::execute(&APP, args, &world, prepare, |l: Line, call: &Call| if needs_own(&l, config_off, data_off) { Outcome::fail(profile_off_pc()) } else { body(l, call, svc) })
+    core::execute(&APP, args, &world, prepare, |l: Line, call: &Call| {
+        // Every command but help and version reads or writes the copy's own folders.
+        if !matches!(l, Line::Core)
+            && let Err(link) = svc.unlinked()
+        {
+            return Outcome::fail(link);
+        }
+        if needs_own(&l, config_off, data_off) { Outcome::fail(profile_off_pc()) } else { body(l, call, svc) }
+    })
 }
 
 /// Whether the line cannot run because one of VibeRepos' own folders is not on this PC (the
