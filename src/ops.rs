@@ -94,7 +94,10 @@ pub fn in_progress(gitdir: &Path) -> Result<Option<Op>, String> {
     Ok(op_of(m))
 }
 
-/// When the repo was last fetched: FETCH_HEAD's modified time in the common git folder.
+/// When the repo was last fetched: FETCH_HEAD's modified time in the common git folder. An empty
+/// FETCH_HEAD is no fetch time: `git fetch --all` over several remotes empties the file before it
+/// contacts any of them, so after a fetch that reached nobody (offline) the file is new and
+/// empty, and its time would say every such repo was fetched just now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fetched {
     Never,
@@ -103,9 +106,13 @@ pub enum Fetched {
     Unknown(String),
 }
 
+/// Why an empty FETCH_HEAD gives no fetch time (`Fetched::Unknown`).
+pub const EMPTY_FETCH_HEAD: &str = "FETCH_HEAD is empty: the last fetch brought nothing, or did not finish";
+
 pub fn fetched(common: &Path) -> Fetched {
     let p = common.join("FETCH_HEAD");
     match std::fs::metadata(crate::host::path_from_wide(&crate::walk::long(&crate::walk::units(&p)))) {
+        Ok(m) if m.len() == 0 => Fetched::Unknown(EMPTY_FETCH_HEAD.into()),
         Ok(m) => match m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
             Some(d) => Fetched::At(d.as_secs() as i64),
             None => Fetched::Unknown("FETCH_HEAD's time could not be read".into()),
