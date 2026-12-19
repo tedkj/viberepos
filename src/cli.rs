@@ -118,7 +118,7 @@ const SCAN: Cmd = Cmd {
     purpose: "Every git repository under VibeRepos' saved roots (or the folders you give): branch, changes, stashes, ahead and behind, an operation half done, last commit and fetch, remote. The window's table.",
     options: &[
         Opt { name: "--root", kind: Kind::Repeat(ROOTS_MAX), ty: Type::Path, default: Def::None, meaning: "Look here instead of the saved roots (a folder; given again for more, at most 64). Walked at most 8 folders deep, never through a link, never past 200 000 folders." },
-        Opt::value("--only", Type::Words(&["all", "dirty", "unpushed", "behind", "no-remote", "attention", "errors"]), Def::Text("all"), "List only these repos: dirty (changes), unpushed (commits on no remote), behind (its upstream has commits it lacks, as of the last fetch), no-remote, attention (an operation half done, conflicts, upstream gone) or errors. A repo that could not be read is listed under every filter, as in the window."),
+        Opt::value("--only", Type::Words(&["all", "dirty", "unpushed", "behind", "no-remote", "attention", "errors"]), Def::Text("all"), "List only these repos: dirty (changes), unpushed (commits its remote does not have; a repo with no remote at all is under no-remote), behind (its upstream has commits it lacks, as of the last fetch), no-remote, attention (an operation half done, conflicts, upstream gone) or errors. A repo that could not be read is listed under every filter, as in the window."),
         Opt::value("--name", Type::Text("text"), Def::None, "List only repos whose folder name or path under its root holds this text (any case; at most 200 characters, none below U+0020)."),
         Opt::value("--sort", Type::Words(&["path", "last-commit", "fetched"]), Def::Text("path"), "The order: by root and path, newest commit first, or most recently fetched first."),
         core::limit(1, LIMIT_MAX, LIMIT, "How many repos are listed (after --only, --name and --sort)."),
@@ -1580,14 +1580,16 @@ impl Counts {
         obj! { "repos" => self.repos, "clean" => self.clean, "dirty" => self.dirty, "unpushed" => self.unpushed, "behind" => self.behind, "no_remote" => self.no_remote, "attention" => self.attention, "errors" => self.errors, "not_read" => self.not_read }
     }
 
-    /// "40 repos: 3 with changes, 2 not pushed, 1 behind, 1 needs attention, 1 could not be read."
+    /// "40 repos: 3 with changes, 2 not pushed, 1 behind, 28 with no remote, 1 needs attention, 1
+    /// could not be read." A repo with no remote is always named: it is clean at best, never
+    /// pushed, so "all clean and pushed" is said only when every repo has a remote.
     fn words(&self) -> String {
         let n = |k: u64, one: &str, many: &str| if k == 1 { format!("1 {one}") } else { format!("{k} {many}") };
         if self.repos == 0 {
             return "No repository found.".into();
         }
         let mut parts = Vec::new();
-        for (k, one, many) in [(self.dirty, "with changes", "with changes"), (self.unpushed, "not pushed", "not pushed"), (self.behind, "behind", "behind"), (self.attention, "needs attention", "need attention"), (self.errors, "could not be read", "could not be read"), (self.not_read, "not read yet", "not read yet")] {
+        for (k, one, many) in [(self.dirty, "with changes", "with changes"), (self.unpushed, "not pushed", "not pushed"), (self.behind, "behind", "behind"), (self.no_remote, "with no remote", "with no remote"), (self.attention, "needs attention", "need attention"), (self.errors, "could not be read", "could not be read"), (self.not_read, "not read yet", "not read yet")] {
             if k > 0 {
                 parts.push(n(k, one, many));
             }
@@ -1872,6 +1874,8 @@ fn show(repo: &OsStr, private: bool, svc: &Services) -> Result<J, Failure> {
     let (locks, locks_more) = (repo_json.get("locks").cloned().unwrap_or(J::Arr(vec![])), repo_json.get("locks_more").cloned().unwrap_or(J::Bool(false)));
     let state = state_word(&row, &v);
     let mut s = match state {
+        // No remote: nothing in it is anywhere but on this PC, whatever its state says.
+        "clean" if row.no_remote() => "Clean. It has no remote, so nothing in it is pushed anywhere.".to_string(),
         "clean" => "Clean and pushed.".to_string(),
         "own_work" => "Has work of its own: changes, commits not pushed, or it is behind.".to_string(),
         "attention" => "Needs attention: an operation is half done, there are conflicts, or its upstream is gone.".to_string(),
