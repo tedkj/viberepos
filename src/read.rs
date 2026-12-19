@@ -339,7 +339,7 @@ impl Ctx {
     }
 
     fn env(&self, repo: &Path, fetch: bool) -> Vec<(OsString, OsString)> {
-        let mut e = run::git_env(std::env::vars_os(), repo.parent().or(Some(repo)), fetch);
+        let mut e = run::git_env(std::env::vars_os(), run::ceiling(repo).0, fetch);
         // The overrides no child git may lose, through the environment too.
         e.extend(run::override_env(&self.hooks));
         // No read ever fetches a partial clone's missing objects from its remote (git 2.44 and
@@ -384,6 +384,11 @@ impl Ctx {
             },
             None => None,
         };
+        // A `;` in the path above the repo: no ceiling can be given for those folders, so git is
+        // started only when none of them could be a repo it would read instead of this one.
+        if run::repo_above(&run::ceiling(repo).1) {
+            return run::Output { ended: Ended::NotStarted(run::REPO_ABOVE.into()), stdout: Vec::new(), stderr: Vec::new() };
+        }
         let args = self.args(repo, overrides, command, fetch);
         let env = self.env(repo, fetch);
         run::run(&run::Spec { exe: &self.git.exe, args: &args, env: &env, cwd: &self.cwd, timeout, out_cap, err_cap: run::ERR_CAP })

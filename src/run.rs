@@ -83,7 +83,7 @@ const SCRUB_PREFIX: [&str; 3] = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_", "GIT_TR
 /// (names compared as Windows does, ignoring case), with `GIT_OPTIONAL_LOCKS=0` (status leaves
 /// the index alone), no prompts (`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`), English
 /// messages (`LC_ALL=C`), `GIT_LFS_SKIP_SMUDGE=1` (git-lfs, should it ever run, downloads
-/// nothing), and `GIT_CEILING_DIRECTORIES` at the repo's parent, so git never looks
+/// nothing), and `GIT_CEILING_DIRECTORIES` at the repo's parent (`ceiling`), so git never looks
 /// above the folder it is asked about. A fetch also turns every askpass program off (empty
 /// `GIT_ASKPASS` and `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE=never`): no sign-in window opens.
 pub fn git_env(base: impl IntoIterator<Item = (OsString, OsString)>, ceiling: Option<&Path>, fetch: bool) -> Vec<(OsString, OsString)> {
@@ -113,6 +113,41 @@ pub fn git_env(base: impl IntoIterator<Item = (OsString, OsString)>, ceiling: Op
         .collect();
     out.extend(set.into_iter().map(|(k, v)| (OsString::from(k), v)));
     out
+}
+
+/// Why git is not started for a repo that sits under a folder with `;` in its name while that
+/// folder, or one between it and the repo, holds a repo of its own (`ceiling`).
+pub const REPO_ABOVE: &str = "not started: a folder above it with ; in its name holds a repo of its own, and git cannot be kept from reading that one instead";
+
+fn has_semicolon(p: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    p.as_os_str().encode_wide().any(|c| c == b';' as u16)
+}
+
+/// The ceiling for a git call in `repo`, and the folders above the repo that the ceiling cannot
+/// keep git out of. Git for Windows splits `GIT_CEILING_DIRECTORIES` at every `;` and has no way
+/// to quote one, so a parent path holding `;` would be no ceiling at all: git, asked about a
+/// folder whose `.git` it does not take, would walk up and run in whatever repo it finds above,
+/// under a config nobody judged. The ceiling is therefore the nearest folder above the repo whose
+/// path has no `;` (the parent itself for nearly every repo), and the folders passed on the way
+/// there are handed back for `repo_above` to look at. A repo at a drive's root is its own ceiling.
+pub fn ceiling(repo: &Path) -> (Option<&Path>, Vec<&Path>) {
+    let mut open = Vec::new();
+    for a in repo.ancestors().skip(1) {
+        if !has_semicolon(a) {
+            return (Some(a), open);
+        }
+        open.push(a);
+    }
+    (if open.is_empty() { Some(repo) } else { None }, open)
+}
+
+/// Whether one of `ceiling`'s open folders may be a repo to git: it has a `.git` (a folder or a
+/// file) or a `HEAD` of its own, which are the two things git looks for in each folder it walks
+/// up through. An entry that cannot be asked about counts as there.
+pub fn repo_above(open: &[&Path]) -> bool {
+    let there = |p: PathBuf| !matches!(std::fs::symlink_metadata(&p), Err(e) if matches!(e.raw_os_error(), Some(2 | 3)));
+    open.iter().any(|a| there(a.join(".git")) || there(a.join("HEAD")))
 }
 
 /// Git LFS's filter switched off on every call, wherever it is configured (Git for Windows puts
