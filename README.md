@@ -41,8 +41,12 @@ It never runs a `git.exe` from inside a folder it scans.
 Only your repos' remotes when you press Fetch all, or when a script runs `VibeRepos-cli.exe fetch`
 (through your git and its own credential settings; VibeRepos never asks for or stores passwords),
 and getvibeware.com when you press
-About's "Check this install". Nothing else is sent anywhere: no accounts, no tracking, no
-GitHub or other host API.
+About's "Check this install". One more in the window only: when a repo under your roots names a
+file server in its own files (its `.git` file, its `commondir` or an included config pointing to a
+share), every Refresh contacts that server (Windows may sign in to it as you), and when it answers
+git reads that repo there. The command line never contacts such a server: it leaves the repo unopened
+(`off_machine`). Nothing else is sent anywhere: no accounts, no tracking, no GitHub or other host
+API.
 
 "Check this install" does not ask whether the signing certificate was revoked, since that would
 need the network. It compares each file with the signed release list instead. An old copy of that
