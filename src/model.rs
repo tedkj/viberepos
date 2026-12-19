@@ -259,8 +259,10 @@ pub fn age(t: i64, now: i64) -> String {
         3600..86_400 => format!("{} h ago", d / 3600),
         86_400..172_800 => "1 day ago".into(),
         172_800..1_209_600 => format!("{} days ago", d / 86_400),
-        1_209_600..4_838_400 => format!("{} weeks ago", d / 604_800),
-        4_838_400..63_072_000 => format!("{} months ago", d / 2_629_800),
+        // Weeks run to two months and months to two years, so neither of the
+        // longer units can ever say 1.
+        1_209_600..5_259_600 => format!("{} weeks ago", d / 604_800),
+        5_259_600..63_115_200 => format!("{} months ago", d / 2_629_800),
         _ => format!("{} years ago", d / 31_557_600),
     }
 }
