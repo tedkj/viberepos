@@ -1073,7 +1073,8 @@ impl App {
     fn fetch_one(&self) {
         let sel = self.st.borrow().selected;
         let Some(i) = sel else { return };
-        if self.st.borrow().fetch.is_some() {
+        // While a scan runs the rows are replaced under a fetch that names them by place.
+        if self.st.borrow().fetch.is_some() || self.st.borrow().scanning {
             return;
         }
         self.start_fetch(vec![i]);
@@ -1405,6 +1406,8 @@ impl App {
                 ui.set_detail_lines(ModelRc::new(VecModel::from(lines)));
                 let why = if st.fetch.is_some() {
                     Some("A fetch is running".to_string())
+                } else if st.scanning {
+                    Some("A scan is running".into())
                 } else if !matches!(st.git, GitState::Found(_)) {
                     Some("git not found".into())
                 } else if let Some(info) = &r.info {
