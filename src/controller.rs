@@ -1011,7 +1011,15 @@ impl App {
                 }
                 let k = r.found.common.as_ref().unwrap_or(&r.found.path).to_string_lossy().to_lowercase();
                 match groups.iter_mut().find(|g| g.0 == k) {
-                    Some(g) => g.2.push(i),
+                    Some(g) => {
+                        g.2.push(i);
+                        // The fetch runs in the main repo when it is among them: git writes
+                        // FETCH_HEAD in the git folder of the worktree it runs in, and only the
+                        // main one's is every member's.
+                        if r.found.owns_common() && !self.st.borrow().rows[g.1].found.owns_common() {
+                            g.1 = i;
+                        }
+                    }
                     None => groups.push((k, i, vec![i])),
                 }
             }

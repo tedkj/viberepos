@@ -1292,7 +1292,7 @@ pub fn read(ctx: &Ctx, found: &Found) -> Info {
     } else {
         found.gitdir.as_deref().map(crate::ops::in_progress).unwrap_or(Ok(None)).map_err(|e| Failure::new(format!("unknown: {}", crate::text::clean(&e))))
     };
-    info.fetched = found.common.as_deref().map(crate::ops::fetched).unwrap_or(Fetched::Never);
+    info.fetched = found.common.as_deref().map(|c| crate::ops::fetched_in(c, found.gitdir.as_deref())).unwrap_or(Fetched::Never);
     if !bare {
         info.submodules = submodules_in(&found.path, ctx.reach);
         info.lfs = uses_lfs_in(found, ctx.reach);

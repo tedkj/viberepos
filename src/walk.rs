@@ -435,7 +435,8 @@ pub struct Found {
     pub kind: Kind,
     /// Its git folder (`<path>\.git`, a `.git` file's target, a bare repo itself).
     pub gitdir: Option<PathBuf>,
-    /// The git folder its refs and FETCH_HEAD live in (a linked worktree shares its main repo's).
+    /// The git folder its refs live in (a linked worktree shares its main repo's; FETCH_HEAD is
+    /// each worktree's own, in `gitdir`).
     pub common: Option<PathBuf>,
     /// The working folder of another repo this one sits inside (not as a submodule).
     pub nested_in: Option<PathBuf>,
@@ -447,6 +448,15 @@ impl Found {
     /// The folder's name, as shown.
     pub fn name(&self) -> String {
         crate::text::clean(&self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.path.to_string_lossy().into_owned()))
+    }
+
+    /// Its own git folder is the common one (a main repo, a bare one or a submodule; not a
+    /// linked worktree): a fetch run here writes the FETCH_HEAD every worktree of it reads.
+    pub fn owns_common(&self) -> bool {
+        match (&self.gitdir, &self.common) {
+            (Some(g), Some(c)) => g.as_os_str().eq_ignore_ascii_case(c.as_os_str()),
+            _ => false,
+        }
     }
 }
 

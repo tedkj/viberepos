@@ -94,7 +94,7 @@ pub fn in_progress(gitdir: &Path) -> Result<Option<Op>, String> {
     Ok(op_of(m))
 }
 
-/// When the repo was last fetched: FETCH_HEAD's modified time in the common git folder. An empty
+/// When the repo was last fetched: FETCH_HEAD's modified time (`fetched_in`). An empty
 /// FETCH_HEAD is no fetch time: `git fetch --all` over several remotes empties the file before it
 /// contacts any of them, so after a fetch that reached nobody (offline) the file is new and
 /// empty, and its time would say every such repo was fetched just now.
@@ -108,6 +108,20 @@ pub enum Fetched {
 
 /// Why an empty FETCH_HEAD gives no fetch time (`Fetched::Unknown`).
 pub const EMPTY_FETCH_HEAD: &str = "FETCH_HEAD is empty: the last fetch brought nothing, or did not finish";
+
+/// When a repo was last fetched, from its common git folder and its own (git keeps FETCH_HEAD in
+/// the git folder of the worktree the fetch ran in, so a linked worktree's fetch lands in its
+/// own): the newer time; with no time in either, unknown before never.
+pub fn fetched_in(common: &Path, own: Option<&Path>) -> Fetched {
+    let a = fetched(common);
+    let Some(own) = own.filter(|o| !o.as_os_str().eq_ignore_ascii_case(common.as_os_str())) else { return a };
+    match (a, fetched(own)) {
+        (Fetched::At(x), Fetched::At(y)) => Fetched::At(x.max(y)),
+        (Fetched::At(t), _) | (_, Fetched::At(t)) => Fetched::At(t),
+        (Fetched::Unknown(w), _) | (_, Fetched::Unknown(w)) => Fetched::Unknown(w),
+        _ => Fetched::Never,
+    }
+}
 
 pub fn fetched(common: &Path) -> Fetched {
     let p = common.join("FETCH_HEAD");

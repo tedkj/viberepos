@@ -2101,7 +2101,9 @@ fn finish_fetch(git: gitexe::Found, mut rows: Vec<Row>, walked: Walked, given: V
                     }
                     let k = next.fetch_add(1, Ordering::SeqCst);
                     let Some((_, members)) = groups.get(k) else { return };
-                    let lead = &rows[members[0]].found;
+                    // The main repo when it is among them: git writes FETCH_HEAD in the git
+                    // folder of the worktree it runs in, and only the main one's is every member's.
+                    let lead = members.iter().map(|&m| &rows[m].found).find(|f| f.owns_common()).unwrap_or(&rows[members[0]].found);
                     let f = match svc.engine.fetch(&g, lead) {
                         Fetched::Fetched => Fetch { result: "fetched", why: None, says: None },
                         Fetched::Failed(f) if f.short.starts_with("timed out") => Fetch { result: "failed", why: Some("timed_out"), says: None },
