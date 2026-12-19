@@ -2225,12 +2225,10 @@ impl FetchCounts {
     }
 }
 
-fn fetch_result(git: &gitexe::Found, given: &[Checked], walked: &Walked, d: &FetchDone, a: &FetchArgs, svc: &Services) -> J {
-    let shown = Shown::new(a.private, given);
-    let counts = FetchCounts::of(d);
-    let whys: Vec<&'static str> = d.fetches.iter().filter(|f| f.result == "failed").filter_map(|f| f.why).collect();
+/// The order a fetch lists its repos in, so a cut at --limit keeps the failures: failed first,
+/// then not started, fetched, skipped; by path within each.
+fn fetch_order(d: &FetchDone) -> Vec<usize> {
     let mut order: Vec<usize> = (0..d.rows.len()).collect();
-    // Failed first, then not started, fetched, skipped; by path within each.
     let rank = |f: &Fetch| match f.result {
         "failed" => 0,
         "not_started" => 1,
@@ -2238,7 +2236,14 @@ fn fetch_result(git: &gitexe::Found, given: &[Checked], walked: &Walked, d: &Fet
         _ => 3,
     };
     order.sort_by(|&x, &y| rank(&d.fetches[x]).cmp(&rank(&d.fetches[y])).then_with(|| crate::model::ordinal_cmp(&crate::walk::units(&d.rows[x].found.path), &crate::walk::units(&d.rows[y].found.path))));
-    let list: Vec<J> = order
+    order
+}
+
+fn fetch_result(git: &gitexe::Found, given: &[Checked], walked: &Walked, d: &FetchDone, a: &FetchArgs, svc: &Services) -> J {
+    let shown = Shown::new(a.private, given);
+    let counts = FetchCounts::of(d);
+    let whys: Vec<&'static str> = d.fetches.iter().filter(|f| f.result == "failed").filter_map(|f| f.why).collect();
+    let list: Vec<J> = fetch_order(d)
         .iter()
         .map(|&i| {
             let (r, f) = (&d.rows[i], &d.fetches[i]);
@@ -2638,7 +2643,8 @@ fn scan_report(g: &Gathered, a: &ScanArgs, live: &Live, going: &Going) -> (RunRe
 fn fetch_report(git: &gitexe::Found, given: &[Checked], walked: &Walked, d: &FetchDone, a: &FetchArgs, live: &Live, going: &Going, svc: &Services) -> (RunReport, Option<Failure>) {
     let v = view(git, svc);
     let shown = Shown::new(a.private, given);
-    let rows: Vec<RunRow> = d.rows.iter().zip(&d.fetches).map(|(r, f)| run_row(r, &v, &shown, None, Some(f))).collect();
+    // In the foreground's order, so the first --limit rows keep every failure.
+    let rows: Vec<RunRow> = fetch_order(d).into_iter().map(|i| run_row(&d.rows[i], &v, &shown, None, Some(&d.fetches[i]))).collect();
     let total = rows.len() as u64;
     let report = RunReport {
         command: "fetch",
