@@ -3,7 +3,8 @@
 //! after this window opened counts), searched for `git.exe` in order the way `where.exe` does,
 //! but never in the current folder and never through a relative PATH entry (a `git.exe` planted
 //! in a scanned folder must not run); then Git for Windows' usual folders and scoop's. The first
-//! that is a file wins; its `--version` is read (5 s). Git 2.36 or newer is needed
+//! that is a file wins (a git.exe kept from before that fails gives way to the rest); its
+//! `--version` is read (5 s). Git 2.36 or newer is needed
 //! (`--show-stash`, `worktree list -z`).
 
 use std::path::{Path, PathBuf};
@@ -161,15 +162,33 @@ pub fn fresh_path() -> Option<String> {
 
 /// Look for git: a chosen git.exe first (when it is still a file named git.exe), then PATH and
 /// the usual folders. Every candidate is a full path; the first that is a file is asked its
-/// version.
-pub fn find(chosen: Option<&Path>) -> (Found, Vec<PathBuf>) {
-    let (order, _) = candidates(chosen);
-    for p in &order {
-        if is_file(p) {
-            return (probe(p), order);
+/// version. A git.exe kept from before that is there but not usable does not end the search
+/// (`search`); one `picked` just now gives its own answer, so the person is told why.
+pub fn find(chosen: Option<&Path>, picked: bool) -> (Found, Vec<PathBuf>) {
+    let (order, first_chosen) = candidates(chosen);
+    let found = search(&order, first_chosen && !picked, &is_file, &probe);
+    (found, order)
+}
+
+/// `find`'s search over `order`: the first that is a file is asked its version. When
+/// `kept_first`, the first is a git.exe kept from before: if it does not answer as a usable git,
+/// the others are searched as if it were not there, and its own answer is given only when they
+/// find no usable git either.
+fn search(order: &[PathBuf], kept_first: bool, is_file: &dyn Fn(&Path) -> bool, probe: &dyn Fn(&Path) -> Found) -> Found {
+    for (i, p) in order.iter().enumerate() {
+        if !is_file(p) {
+            continue;
         }
+        let found = probe(p);
+        if i == 0 && kept_first && found.git().is_none() {
+            // The same file named again in PATH is not asked twice.
+            let rest: Vec<PathBuf> = order[1..].iter().filter(|q| !q.as_os_str().eq_ignore_ascii_case(p.as_os_str())).cloned().collect();
+            let other = search(&rest, false, is_file, probe);
+            return if other.git().is_some() { other } else { found };
+        }
+        return found;
     }
-    (Found::Missing, order)
+    Found::Missing
 }
 
 /// The candidates in order: the chosen git.exe (when it is named git.exe and absolute), then PATH
@@ -227,7 +246,7 @@ pub fn judged(p: &Path) -> Judged {
 /// choice: anything but nothing there (or a folder, as the window passes over) ends the search.
 pub fn find_in(chosen: Option<&Path>, reach: crate::walk::Reach) -> (Found, Vec<(PathBuf, &'static str)>) {
     if reach == crate::walk::Reach::Ask {
-        return (find(chosen).0, Vec::new());
+        return (find(chosen, false).0, Vec::new());
     }
     let (order, first_chosen) = candidates(chosen);
     first_held(&order, first_chosen, &judged, &probe)

@@ -92,7 +92,7 @@ impl World {
 }
 
 impl Backend for World {
-    fn find_git(&self, chosen: Option<&Path>) -> gitexe::Found {
+    fn find_git(&self, chosen: Option<&Path>, _picked: bool) -> gitexe::Found {
         lock(&self.log).push(format!("git {}", chosen.map(|c| c.to_string_lossy().into_owned()).unwrap_or_default()).trim().to_string());
         match (chosen, &*lock(&self.git)) {
             (Some(c), gitexe::Found::Missing) if gitexe::named_git_exe(c) => gitexe::Found::Ok(Git { exe: c.to_path_buf(), version: "2.53.0.windows.1".into(), parsed: (2, 53, 0) }),

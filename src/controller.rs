@@ -644,7 +644,7 @@ impl App {
     fn find_git(&self, chosen: Option<PathBuf>, picked: bool) {
         let backend = self.svc.backend.clone();
         self.bg(move |send| {
-            let found = backend.find_git(chosen.as_deref());
+            let found = backend.find_git(chosen.as_deref(), picked);
             send(Msg::Git { found, chosen, picked });
         });
     }

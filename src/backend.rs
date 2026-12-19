@@ -12,7 +12,9 @@ use std::sync::atomic::AtomicBool;
 
 pub trait Backend: Send + Sync {
     /// git.exe: a chosen one first (still a file named git.exe), then PATH and the usual folders.
-    fn find_git(&self, chosen: Option<&Path>) -> gitexe::Found;
+    /// `picked`: chosen just now with Choose git.exe…, so its own answer is given even when it
+    /// fails (a kept one that fails gives way to the search).
+    fn find_git(&self, chosen: Option<&Path>, picked: bool) -> gitexe::Found;
     /// A first start's roots: the usual folders that exist and hold a repo within three levels.
     fn first_roots(&self) -> Vec<PathBuf>;
     fn walk(&self, roots: &[PathBuf], cancel: &AtomicBool, progress: &dyn Fn(&Progress)) -> Walked;
@@ -51,8 +53,8 @@ impl System {
 }
 
 impl Backend for System {
-    fn find_git(&self, chosen: Option<&Path>) -> gitexe::Found {
-        gitexe::find(chosen).0
+    fn find_git(&self, chosen: Option<&Path>, picked: bool) -> gitexe::Found {
+        gitexe::find(chosen, picked).0
     }
 
     fn first_roots(&self) -> Vec<PathBuf> {
