@@ -182,7 +182,7 @@ const FETCH: Cmd = Cmd {
     args: &[Arg { name: "repo", ty: Type::Path, required: false, many: true, meaning: "Fetch only these repositories (each a repo's own folder, at most 64); left out: every repo under the saved roots." }],
     options: &[core::limit(1, LIMIT_MAX, LIMIT, "How many repos are listed in fetched."), core::private(PRIVATE)],
     examples: &["fetch", "fetch D:\\Code\\MyApp D:\\Code\\Site", "fetch --out fetch.json"],
-    result: "summary (counts, and how many repos are behind now), git { path, version }, git_passed_over, git_passed_over_total, saved (as scan gives them), counts { repos, attempted, fetched, failed, skipped, not_started, behind }, fetched [ { path, name, result (of result_values), why (of why_values; null when fetched), git_says (git's first line for failed, a URL's user part and query removed, at most 200 characters; else null), upstream { name, ahead, behind, gone } (read again after the fetch; null when none) } ], fetched_total, more, withheld. Worktrees of one repository are fetched once, together. A repo that failed or was not started (the 90 seconds were up, or stop): error partial (state failed_items, deadline or stopped), the result kept. No saved roots and no repo named: refused, state no_roots; git not found: refused, state no_git; the git.exe it would use is on another machine, reached through a link or named oddly: refused, state git_refused (its path in path, why in detail, as scan's git_refused.why), and no other git is used in its place.",
+    result: "summary (counts, and how many repos are behind now), git { path, version }, git_passed_over, git_passed_over_total, saved, roots and walked (as scan gives them; roots and walked only when no repo is named), counts { repos, attempted, fetched, failed, skipped, not_started, behind }, fetched [ { path, name, result (of result_values), why (of why_values; null when fetched), git_says (git's first line for failed, a URL's user part and query removed, at most 200 characters; else null), upstream { name, ahead, behind, gone } (read again after the fetch; null when none) } ], fetched_total, more, withheld. Worktrees of one repository are fetched once, together. A repo that failed or was not started (the 90 seconds were up, or stop), or a walk of the saved roots cut short before it saw every folder (at 200 000 folders, its time limit or stop): error partial (state failed_items, folder_cap, deadline or stopped), the result kept. No saved roots and no repo named: refused, state no_roots; git not found: refused, state no_git; the git.exe it would use is on another machine, reached through a link or named oddly: refused, state git_refused (its path in path, why in detail, as scan's git_refused.why), and no other git is used in its place.",
     notes: &[
         "What fetch can write: it fetches every remote of each repo, as the window's Fetch all does (git fetch --recurse-submodules=no <remote>, one call per remote; a remote the repo's own config sets to skipFetchAll, or to its old synonym skipDefaultUpdate, is passed over, as fetch --all passes it over), which updates remote-tracking refs (refs/remotes/...) and FETCH_HEAD, brings tags it does not have yet (an existing tag is never overwritten) and adds the objects they need. Your own prune settings are kept (fetch.prune, remote.<name>.prune; fetch.pruneTags in your own git config): with them on, remote-tracking refs of branches deleted on the server go, as they would in the window or a terminal. No working tree, branch, stash or config is touched; gc, maintenance, the commit-graph write, hooks, fsmonitor, filters and the ext:: transport are off. A repo whose own config fetches into any other refs (remote.<name>.fetch, refs/tags/ included) or prunes tags (pruneTags) is skipped. A second fetch is harmless.",
         "Who it contacts: each fetched repo's remotes as git opens them after your own url.<base>.insteadOf rewrites (the hosts in their https, ssh, plain http or git:// URLs, or a repository folder on this PC), through your git, its SSH and your credential helper, nothing else. Plain http and git:// carry no encryption: a sign-in your credential helper gives an http remote can be read on the way, as in the window. Names are resolved by Windows: a remote's host name of one label (no dot, such as nas) may go out by LLMNR or mDNS to every device on the local network, as for any app on this PC.",
@@ -1765,6 +1765,7 @@ fn cut_failure(cut: Option<&'static str>, what: &str) -> Option<Failure> {
         ("scan", "stopped") => "The scan was stopped; what it found so far is listed.",
         ("scan", _) => "The scan stopped at its time limit; what it found so far is listed.",
         (_, "stopped") => "The fetch was stopped before every repository was fetched.",
+        (_, "folder_cap") => "The walk of the saved roots stopped at 200 000 folders; repositories past it were not fetched.",
         (_, "failed_items") => "Some repositories could not be fetched.",
         _ => "The fetch reached its time limit before every repository was fetched.",
     };
@@ -2029,6 +2030,8 @@ struct FetchDone {
     rows: Vec<Row>,
     fetches: Vec<Fetch>,
     cut: Option<&'static str>,
+    /// The saved roots and how long their walk and reads took, when no repo was named.
+    walk: Option<(Vec<RootRow>, u64)>,
 }
 
 /// The repos to fetch: the ones named (each the repo at that folder, or refused) or every one
@@ -2046,7 +2049,16 @@ fn fetch_all(a: &FetchArgs, limit: &Limit, going: &Going, svc: &Services) -> Res
         }
         let mut g = gather(roots, git, limit, going, svc);
         let rows = std::mem::take(&mut g.rows);
-        return finish_fetch(g.git, rows, g.walked, Vec::new(), limit, going, svc, started);
+        let mut all = finish_fetch(g.git, rows, g.walked, Vec::new(), limit, going, svc, started)?;
+        // A walk cut short (its time limit, stop, or 200 000 folders) left repos unseen: the
+        // fetch is partial even when every repo it found was fetched, or none was found.
+        if all.3.cut.is_none_or(|c| c == "failed_items")
+            && let Some(c) = g.cut
+        {
+            all.3.cut = Some(c);
+        }
+        all.3.walk = Some((g.roots, g.ms));
+        return Ok(all);
     } else {
         let mut v = Vec::new();
         for r in &a.repos {
@@ -2141,7 +2153,7 @@ fn finish_fetch(git: gitexe::Found, mut rows: Vec<Row>, walked: Walked, given: V
     let not_started = fetches.iter().any(|f| f.result == "not_started");
     let cut = if not_started { Some(limit.why()) } else if failed { Some("failed_items") } else { None };
     let ms = ((svc.now_ms)() - started).max(0) as u64;
-    Ok((git, given, walked, FetchDone { rows, fetches, cut }, ms))
+    Ok((git, given, walked, FetchDone { rows, fetches, cut, walk: None }, ms))
 }
 
 /// A fetch's counts.
@@ -2246,7 +2258,14 @@ fn fetch_result(git: &gitexe::Found, given: &[Checked], walked: &Walked, d: &Fet
     s.push_str(&odd_words(walked));
     s.push_str(not_read_words(svc));
     let [passed, passed_total] = git_passed_json(svc, &shown);
-    J::result(s, vec![("git", git_j), passed, passed_total, ("saved", J::from(svc.saved().state)), ("counts", counts.json()), ("fetched", J::Arr(kept)), ("fetched_total", J::from(total)), ("more", J::from(more)), ("withheld", core::withheld(a.private, WITHHELD))])
+    let mut fields = vec![("git", git_j), passed, passed_total, ("saved", J::from(svc.saved().state))];
+    // Over the saved roots: each root's state and the walk, as scan gives them.
+    if let Some((roots, ms)) = &d.walk {
+        fields.push(("roots", roots_json(roots, &shown)));
+        fields.push(("walked", walked_json(walked, *ms)));
+    }
+    fields.extend([("counts", counts.json()), ("fetched", J::Arr(kept)), ("fetched_total", J::from(total)), ("more", J::from(more)), ("withheld", core::withheld(a.private, WITHHELD))]);
+    J::result(s, fields)
 }
 
 fn fetch_now(a: &FetchArgs, svc: &Services) -> Outcome<J> {
