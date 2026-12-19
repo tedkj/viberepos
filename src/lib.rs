@@ -81,7 +81,8 @@ impl Prefs {
         if self.sort.as_deref().is_some_and(|s| model::Sort::from_key(s).is_none()) {
             self.sort = None;
         }
-        if self.git.as_deref().is_some_and(|g| !gitexe::named_git_exe(std::path::Path::new(g)) || !std::path::Path::new(g).is_absolute()) {
+        // A portable copy keeps a git.exe on its own drive as `?:\...`, as it keeps roots.
+        if self.git.as_deref().is_some_and(|g| !gitexe::named_git_exe(std::path::Path::new(g)) || !(std::path::Path::new(g).is_absolute() || g.starts_with("?:\\"))) {
             self.git = None;
         }
         if let Some(r) = &mut self.roots {

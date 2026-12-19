@@ -1017,11 +1017,14 @@ fn read_saved(svc: &Services) -> Saved {
     let Ok(p) = serde_json::from_slice::<crate::Prefs>(&bytes) else { return Saved { state: "garbled", ..Saved::default() } };
     let p = p.sanitized();
     let drive = svc.home.portable_drive;
+    let resolve = |k: &str| if drive.is_some() || k.starts_with("?:\\") { crate::portable::resolve_root(k, drive) } else { Some(PathBuf::from(k)) };
     let roots = p.roots.unwrap_or_default().into_iter().map(|k| {
-        let path = if drive.is_some() || k.starts_with("?:\\") { crate::portable::resolve_root(&k, drive) } else { Some(PathBuf::from(&k)) };
+        let path = resolve(&k);
         (k, path)
     });
-    Saved { roots: roots.collect(), git: p.git.map(PathBuf::from), state: "read" }
+    // The chosen git.exe as the window keeps it (a portable copy's `?:\` one on its drive now).
+    let git = p.git.as_deref().and_then(resolve);
+    Saved { roots: roots.collect(), git, state: "read" }
 }
 
 // ---------- showing paths and outside text ----------

@@ -649,9 +649,10 @@ impl App {
         });
     }
 
-    /// The git.exe kept in the settings, if any.
+    /// The git.exe kept in the settings, if any (a portable copy's `?:\` one on its drive now).
     fn kept_git(&self) -> Option<PathBuf> {
-        self.st.borrow().prefs.git.clone().map(PathBuf::from)
+        let kept = self.st.borrow().prefs.git.clone()?;
+        if self.svc.mode.portable() { crate::portable::resolve_root(&kept, self.svc.exe_drive) } else { Some(PathBuf::from(kept)) }
     }
 
     fn git_found(&self, found: gitexe::Found, chosen: Option<PathBuf>, picked: bool) {
@@ -679,7 +680,9 @@ impl App {
                     self.toast(&format!("{} is not kept. {why}", crate::text::shown_path(c)), ToastKind::Error, None);
                     return;
                 }
-                let keep = c.to_string_lossy().into_owned();
+                // Kept as roots are: on a portable copy's own drive it follows the stick's letter,
+                // so another PC's device at the old letter is never run.
+                let keep = self.keep_form(&c.to_string_lossy());
                 self.save_prefs(move |p| p.git = Some(keep.clone()));
             } else if !used && at_start {
                 // Told once, at start: a look again on Refresh does not repeat it.
