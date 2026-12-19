@@ -150,6 +150,34 @@ pub fn repo_above(open: &[&Path]) -> bool {
     open.iter().any(|a| there(a.join(".git")) || there(a.join("HEAD")))
 }
 
+/// The home folder as Git for Windows works it out when it starts: `HOME` when set; else
+/// `HOMEDRIVE` + `HOMEPATH` when both are set and name a folder that is there and is not
+/// System32 (a domain account's home drive; a service's is System32); else `USERPROFILE`. It is
+/// where git expands `~/` in a config's include, so VibeRepos must judge the same file git loads:
+/// `read::Ctx` takes its home from here and hands git that very value as `HOME`.
+pub fn git_home(var: &dyn Fn(&str) -> Option<OsString>, is_dir: &dyn Fn(&Path) -> bool, system32: &Path) -> Option<PathBuf> {
+    let set = |n: &str| var(n).filter(|v| !v.is_empty());
+    if let Some(h) = set("HOME") {
+        return Some(PathBuf::from(h));
+    }
+    if let (Some(d), Some(p)) = (set("HOMEDRIVE"), set("HOMEPATH")) {
+        let mut both = d;
+        both.push(p);
+        let both = PathBuf::from(both);
+        if !both.as_os_str().eq_ignore_ascii_case(system32.as_os_str()) && is_dir(&both) {
+            return Some(both);
+        }
+    }
+    set("USERPROFILE").map(PathBuf::from)
+}
+
+/// `git_home` for this process, asked once (the home drive may be a server's: one question, as
+/// each git asks it for itself when it starts).
+pub fn git_home_here() -> Option<PathBuf> {
+    static HOME: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| git_home(&|n| std::env::var_os(n), &|p| p.is_dir(), &neutral_cwd())).clone()
+}
+
 /// Git LFS's filter switched off on every call, wherever it is configured (Git for Windows puts
 /// it in the system config with `required = true`): its clean filter, run by status on a file
 /// whose time changed, writes into `.git` (`lfs\objects`, `lfs\tmp`, an `[lfs]` section in

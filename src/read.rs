@@ -198,7 +198,7 @@ pub struct Ctx {
     pub hooks: PathBuf,
     /// git's own current folder (it works in `-C <repo>`).
     pub cwd: PathBuf,
-    /// For `~/` in a repo config's include.
+    /// For `~/` in a repo config's include, and git's own `HOME` on every call (`run::git_home`).
     pub home: Option<PathBuf>,
     /// Added to the environment, each replacing any variable of its name (tests only:
     /// GIT_TEST_ASSUME_DIFFERENT_OWNER, the fixture's config).
@@ -335,13 +335,19 @@ impl Ctx {
         let mut r = [0u8; 8];
         crate::host::random_bytes(&mut r);
         let hooks = local_data.join(format!("no-hooks-{}", r.iter().map(|b| format!("{b:02x}")).collect::<String>()));
-        Ctx { git, hooks, cwd: run::neutral_cwd(), home: std::env::var_os("USERPROFILE").map(PathBuf::from), extra_env: Vec::new(), timeout: run::READ_TIMEOUT, reach: crate::walk::Reach::Ask, held: None, fetch_env: Vec::new() }
+        Ctx { git, hooks, cwd: run::neutral_cwd(), home: run::git_home_here(), extra_env: Vec::new(), timeout: run::READ_TIMEOUT, reach: crate::walk::Reach::Ask, held: None, fetch_env: Vec::new() }
     }
 
     fn env(&self, repo: &Path, fetch: bool) -> Vec<(OsString, OsString)> {
         let mut e = run::git_env(std::env::vars_os(), run::ceiling(repo).0, fetch);
         // The overrides no child git may lose, through the environment too.
         e.extend(run::override_env(&self.hooks));
+        // Git expands `~/` in a config's include with HOME: it gets the home the includes were
+        // judged under (`run::git_home`), so git loads the file that was looked at and no other.
+        if let Some(h) = &self.home {
+            e.retain(|(n, _)| !n.eq_ignore_ascii_case("HOME"));
+            e.push(("HOME".into(), h.clone().into_os_string()));
+        }
         // No read ever fetches a partial clone's missing objects from its remote (git 2.44 and
         // newer honour it; `read` does not read a partial clone with an older git): a read reaches
         // no host and runs no program a repo names for fetching (both reaches).
