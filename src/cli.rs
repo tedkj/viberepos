@@ -1335,7 +1335,7 @@ fn view(git: &gitexe::Found, svc: &Services) -> View {
         gitexe::Found::Broken { .. } => (true, "git not usable"),
         gitexe::Found::Refused { .. } => (true, "git refused"),
     };
-    View { now: (svc.now_ms)().div_euclid(1000), git_missing: missing, git_word: word, ..View::default() }
+    View { now: (svc.now_ms)().div_euclid(1000), git_missing: missing, git_word: word }
 }
 
 // ---------- the rows, as data ----------
@@ -2194,7 +2194,11 @@ impl FetchCounts {
     /// "Fetched 29 of 31: 2 failed. 4 repos are behind now. 9 skipped."
     fn words(&self, whys: &[&'static str]) -> String {
         if self.attempted == 0 && self.not_started == 0 {
-            return if self.repos == 0 { "No repository to fetch.".into() } else { format!("Nothing was fetched: all {} repos were skipped.", self.repos) };
+            return match self.repos {
+                0 => "No repository to fetch.".into(),
+                1 => "Nothing was fetched: the 1 repo was skipped.".into(),
+                n => format!("Nothing was fetched: all {n} repos were skipped."),
+            };
         }
         let mut s = format!("Fetched {} of {}", self.fetched, self.attempted + self.not_started);
         if self.failed > 0 {
@@ -2646,8 +2650,10 @@ fn scan_report(g: &Gathered, a: &ScanArgs, live: &Live, going: &Going) -> (RunRe
 fn fetch_report(git: &gitexe::Found, given: &[Checked], walked: &Walked, d: &FetchDone, a: &FetchArgs, live: &Live, going: &Going, svc: &Services) -> (RunReport, Option<Failure>) {
     let v = view(git, svc);
     let shown = Shown::new(a.private, given);
+    // Rows left unread say why as the run ended: its time limit or a stop.
+    let not_read = d.cut.filter(|c| matches!(*c, "deadline" | "stopped"));
     // In the foreground's order, so the first --limit rows keep every failure.
-    let rows: Vec<RunRow> = fetch_order(d).into_iter().map(|i| run_row(&d.rows[i], &v, &shown, None, Some(&d.fetches[i]))).collect();
+    let rows: Vec<RunRow> = fetch_order(d).into_iter().map(|i| run_row(&d.rows[i], &v, &shown, not_read, Some(&d.fetches[i]))).collect();
     let total = rows.len() as u64;
     let report = RunReport {
         command: "fetch",

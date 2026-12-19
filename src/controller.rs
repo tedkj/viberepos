@@ -245,7 +245,6 @@ fn finish_prefs_of(store: &Store<Prefs>, pending: &AtomicUsize, limit: Duration)
 pub enum Msg {
     /// `picked`: the answer to Choose git.exe…, not a look at start or on Refresh.
     Git { found: gitexe::Found, chosen: Option<PathBuf>, picked: bool },
-    Login(Option<String>),
     FirstRoots(Vec<PathBuf>),
     Progress(u64, Progress),
     Walked(u64, Walked),
@@ -299,7 +298,6 @@ impl FetchRun {
 struct State {
     prefs: Prefs,
     git: GitState,
-    login: Option<String>,
     seq: u64,
     scanning: bool,
     progress: Option<Progress>,
@@ -592,7 +590,6 @@ impl App {
     fn handle(&self, m: Msg) {
         match m {
             Msg::Git { found, chosen, picked } => self.git_found(found, chosen, picked),
-            Msg::Login(l) => self.st.borrow_mut().login = l,
             Msg::FirstRoots(v) => self.first_roots(v),
             Msg::Progress(seq, p) => {
                 let mut st = self.st.borrow_mut();
@@ -690,10 +687,6 @@ impl App {
             }
         }
         self.st.borrow_mut().git = state;
-        if let Some(g) = found.git().cloned() {
-            let backend = self.svc.backend.clone();
-            self.bg(move |send| send(Msg::Login(backend.login(&g))));
-        }
         let first = !std::mem::replace(&mut self.st.borrow_mut().started, true);
         if first {
             if self.st.borrow().prefs.roots.is_none() {
@@ -1164,7 +1157,7 @@ impl App {
             GitState::Broken { .. } => "git not usable",
             _ => "git not found",
         };
-        View { now: self.now(), login: st.login.clone(), git_missing: !matches!(st.git, GitState::Found(_) | GitState::Looking), git_word }
+        View { now: self.now(), git_missing: !matches!(st.git, GitState::Found(_) | GitState::Looking), git_word }
     }
 
     fn filter(&self) -> Filter {

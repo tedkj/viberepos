@@ -560,8 +560,8 @@ impl Loaded {
         out
     }
 
-    /// The settings that change where or how a fetch reaches the network, or what it writes
-    /// (VibeRepos.adv must 3 and 4): a fetch keeps the user's own credential helper, so a repo's
+    /// The settings that change where or how a fetch reaches the network, or what it writes: a
+    /// fetch keeps the user's own credential helper, so a repo's
     /// config must not be able to send that stored sign-in through a proxy of its choosing, to a
     /// host it rewrites a URL to, over plain http, with certificate checks off, or to another
     /// machine as a file share, nor make the fetch overwrite local branches or delete local tags.

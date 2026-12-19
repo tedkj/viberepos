@@ -1,5 +1,5 @@
 //! What the controller asks of the outside world: find git, find the roots on a first start,
-//! walk, read a repo, fetch one, and the user's GitHub login. `System` is the real thing;
+//! walk, read a repo, fetch one. `System` is the real thing;
 //! `fake::World` scripts it for the window tests (they run without git).
 
 use crate::fetch::Outcome;
@@ -20,8 +20,6 @@ pub trait Backend: Send + Sync {
     fn walk(&self, roots: &[PathBuf], cancel: &AtomicBool, progress: &dyn Fn(&Progress)) -> Walked;
     fn read(&self, git: &Git, found: &Found) -> Info;
     fn fetch(&self, git: &Git, found: &Found) -> Outcome;
-    /// The GitHub login the user's git config names (unused since the public hint went).
-    fn login(&self, git: &Git) -> Option<String>;
 }
 
 /// The usual places, in order.
@@ -80,16 +78,5 @@ impl Backend for System {
 
     fn fetch(&self, git: &Git, found: &Found) -> Outcome {
         crate::fetch::fetch(&self.ctx(git), found)
-    }
-
-    fn login(&self, git: &Git) -> Option<String> {
-        let get = |key: &str| -> Option<String> {
-            let env = crate::run::git_env(std::env::vars_os().chain(self.extra_env.iter().cloned()), None, false);
-            let cwd = crate::run::neutral_cwd();
-            let args: Vec<OsString> = ["config", "--get", key].iter().map(OsString::from).collect();
-            let o = crate::run::run(&crate::run::Spec { exe: &git.exe, args: &args, env: &env, cwd: &cwd, timeout: crate::run::VERSION_TIMEOUT, out_cap: 4096, err_cap: 4096 });
-            o.ok().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|s| !s.is_empty())
-        };
-        crate::remote::login(get("github.user").as_deref(), get("user.email").as_deref())
     }
 }

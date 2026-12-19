@@ -50,8 +50,6 @@ pub struct Row {
 pub struct View {
     /// Now, Unix seconds.
     pub now: i64,
-    /// The user's GitHub login (unused since the public hint went).
-    pub login: Option<String>,
     /// git was not found: every row says so.
     pub git_missing: bool,
     /// What a row says then ("git not found", "git too old", "git not usable"; empty: the first).

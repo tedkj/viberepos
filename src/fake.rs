@@ -35,8 +35,7 @@ pub struct World {
     /// What reading a repo says after it was fetched (by path, lower case).
     pub after_fetch: Mutex<HashMap<String, Info>>,
     pub fetched: Mutex<Vec<String>>,
-    pub login: Mutex<Option<String>>,
-    /// Every call, in order ("walk", "read <name>", "fetch <name>", "git", "first", "login").
+    /// Every call, in order ("walk", "read <name>", "fetch <name>", "git", "first").
     pub log: Mutex<Vec<String>>,
 }
 
@@ -58,7 +57,6 @@ impl World {
             fetches: Mutex::new(HashMap::new()),
             after_fetch: Mutex::new(HashMap::new()),
             fetched: Mutex::new(Vec::new()),
-            login: Mutex::new(Some("sample-user".into())),
             log: Mutex::new(Vec::new()),
         }
     }
@@ -151,11 +149,6 @@ impl Backend for World {
         let k = key(&found.path);
         lock(&self.fetched).push(k.clone());
         lock(&self.fetches).get(&k).cloned().unwrap_or(Outcome::Fetched)
-    }
-
-    fn login(&self, _git: &Git) -> Option<String> {
-        lock(&self.log).push("login".into());
-        lock(&self.login).clone()
     }
 }
 
