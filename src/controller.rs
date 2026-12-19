@@ -243,7 +243,8 @@ fn finish_prefs_of(store: &Store<Prefs>, pending: &AtomicUsize, limit: Duration)
 
 /// A worker's answer to the window; each carries the epoch it belongs to.
 pub enum Msg {
-    Git { found: gitexe::Found, chosen: Option<PathBuf> },
+    /// `picked`: the answer to Choose git.exe…, not a look at start or on Refresh.
+    Git { found: gitexe::Found, chosen: Option<PathBuf>, picked: bool },
     Login(Option<String>),
     FirstRoots(Vec<PathBuf>),
     Progress(u64, Progress),
@@ -407,8 +408,7 @@ impl App {
         }
         app.render();
         ui.invoke_focus_table();
-        let chosen = app.st.borrow().prefs.git.clone().map(PathBuf::from);
-        app.find_git(chosen);
+        app.find_git(app.kept_git(), false);
         app
     }
 
@@ -591,7 +591,7 @@ impl App {
 
     fn handle(&self, m: Msg) {
         match m {
-            Msg::Git { found, chosen } => self.git_found(found, chosen),
+            Msg::Git { found, chosen, picked } => self.git_found(found, chosen, picked),
             Msg::Login(l) => self.st.borrow_mut().login = l,
             Msg::FirstRoots(v) => self.first_roots(v),
             Msg::Progress(seq, p) => {
@@ -641,16 +641,22 @@ impl App {
 
     // ---------- git ----------
 
-    fn find_git(&self, chosen: Option<PathBuf>) {
+    fn find_git(&self, chosen: Option<PathBuf>, picked: bool) {
         let backend = self.svc.backend.clone();
         self.bg(move |send| {
             let found = backend.find_git(chosen.as_deref());
-            send(Msg::Git { found, chosen });
+            send(Msg::Git { found, chosen, picked });
         });
     }
 
-    fn git_found(&self, found: gitexe::Found, chosen: Option<PathBuf>) {
-        let picked_now = self.st.borrow().started;
+    /// The git.exe kept in the settings, if any.
+    fn kept_git(&self) -> Option<PathBuf> {
+        self.st.borrow().prefs.git.clone().map(PathBuf::from)
+    }
+
+    fn git_found(&self, found: gitexe::Found, chosen: Option<PathBuf>, picked: bool) {
+        let at_start = !self.st.borrow().started;
+        let picked_now = picked && !at_start;
         let state = match &found {
             gitexe::Found::Ok(g) => GitState::Found(g.clone()),
             gitexe::Found::TooOld(g) => GitState::TooOld(g.clone()),
@@ -675,7 +681,8 @@ impl App {
                 }
                 let keep = c.to_string_lossy().into_owned();
                 self.save_prefs(move |p| p.git = Some(keep.clone()));
-            } else if !used {
+            } else if !used && at_start {
+                // Told once, at start: a look again on Refresh does not repeat it.
                 self.toast(&format!("The git.exe chosen before ({}) cannot be used now: VibeRepos looked in PATH and the usual folders instead.", crate::text::shown_path(c)), ToastKind::Error, None);
             }
         }
@@ -690,11 +697,11 @@ impl App {
                 let backend = self.svc.backend.clone();
                 self.bg(move |send| send(Msg::FirstRoots(backend.first_roots())));
             } else {
-                self.refresh();
+                self.rescan();
             }
         } else {
-            // A git chosen by hand: read everything with it.
-            self.refresh();
+            // A git chosen by hand, or looked for again on Refresh: read everything with it.
+            self.rescan();
         }
     }
 
@@ -733,7 +740,7 @@ impl App {
             self.toast(&format!("Choose a file named git.exe; {} is not one.", clean(&name)), ToastKind::Error, None);
             return;
         }
-        self.find_git(Some(p));
+        self.find_git(Some(p), true);
     }
 
     // ---------- roots ----------
@@ -751,7 +758,7 @@ impl App {
         let kept: Vec<String> = v.iter().filter_map(|p| p.to_str().map(|s| self.keep_form(s))).collect();
         if kept.is_empty() {
             self.st.borrow_mut().prefs.roots = Some(Vec::new());
-            self.refresh();
+            self.rescan();
             return;
         }
         let k2 = kept.clone();
@@ -760,7 +767,7 @@ impl App {
                 p.roots = Some(k2.clone());
             }
         });
-        self.refresh();
+        self.rescan();
     }
 
     fn keep_form(&self, root: &str) -> String {
@@ -830,8 +837,30 @@ impl App {
 
     // ---------- the scan ----------
 
-    /// Rescan the roots and read every repo: a new epoch; answers of the old one do nothing.
+    /// Refresh, F5 and coming back to the window: when no usable git was found, look for it
+    /// again first (one may have been installed since), and rescan once it answers; otherwise
+    /// rescan at once.
     pub fn refresh(&self) {
+        let look_again = {
+            let mut st = self.st.borrow_mut();
+            let unusable = matches!(st.git, GitState::Missing | GitState::TooOld(_) | GitState::Broken { .. });
+            if unusable && st.started && st.fetch.is_none() {
+                st.git = GitState::Looking;
+                true
+            } else {
+                false
+            }
+        };
+        if look_again {
+            self.find_git(self.kept_git(), false);
+            self.render();
+            return;
+        }
+        self.rescan();
+    }
+
+    /// Rescan the roots and read every repo: a new epoch; answers of the old one do nothing.
+    fn rescan(&self) {
         {
             let mut st = self.st.borrow_mut();
             if st.git == GitState::Looking {
