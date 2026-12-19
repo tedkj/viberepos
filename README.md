@@ -27,8 +27,10 @@ It never runs a `git.exe` from inside a folder it scans.
 - **Admin rights:** not needed.
 - **Keeps:** its settings (the folders it looks in) in `%APPDATA%\com.tedkj.viberepos`. Run from a
   USB stick (or with a file named `portable` next to the exe) it keeps them in `VibeRepos-data`
-  beside the exe instead. Its command line's background runs (`VibeRepos-cli.exe start`) keep their
-  run files in `%LOCALAPPDATA%\com.tedkj.viberepos\runs` (a portable copy's in `VibeRepos-data`).
+  beside the exe instead. A copy on the drive that holds Windows or your AppData folder is never
+  taken for a stick: only a file named `portable` makes it portable. Its command line's
+  background runs (`VibeRepos-cli.exe start`) keep their run files in
+  `%LOCALAPPDATA%\com.tedkj.viberepos\runs` (a portable copy's in `VibeRepos-data`).
 - **Uninstalling:** removes the app's files, its Start menu shortcut and its entry in Installed
   apps. It leaves `%APPDATA%\com.tedkj.viberepos` (settings) and `%LOCALAPPDATA%\com.tedkj.viberepos`
   (the command line's run files), so a reinstall finds them. A `VibeRepos-data` folder beside the
