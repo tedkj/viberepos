@@ -1054,7 +1054,18 @@ impl App {
                     send(Msg::FetchStarted(id, lead));
                     let o = backend.fetch(&git, &found);
                     // Read again at once (every worktree sharing that git folder too).
-                    let reads: Vec<(usize, Info)> = members.iter().map(|(i, f)| (*i, backend.read(&git, f))).collect();
+                    let reads: Vec<(usize, Info)> = members
+                        .iter()
+                        .map(|(i, f)| {
+                            let mut info = backend.read(&git, f);
+                            // A fetch that worked from a remote with nothing in it yet leaves
+                            // FETCH_HEAD empty: that is this fetch's time.
+                            if o == Outcome::Fetched {
+                                crate::read::fetched_just_now(&mut info, f);
+                            }
+                            (*i, info)
+                        })
+                        .collect();
                     for (i, info) in reads {
                         send(Msg::Read(seq, i, Box::new(info)));
                     }

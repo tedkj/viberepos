@@ -95,9 +95,11 @@ pub fn in_progress(gitdir: &Path) -> Result<Option<Op>, String> {
 }
 
 /// When the repo was last fetched: FETCH_HEAD's modified time (`fetched_in`). An empty
-/// FETCH_HEAD is no fetch time: `git fetch --all` over several remotes empties the file before it
-/// contacts any of them, so after a fetch that reached nobody (offline) the file is new and
-/// empty, and its time would say every such repo was fetched just now.
+/// FETCH_HEAD is no fetch time on its own: git empties the file before it contacts a remote
+/// (measured, git 2.53: also with one remote), so after a fetch that reached nobody (offline) the
+/// file is new and empty, and its time would say every such repo was fetched just now. A fetch
+/// that worked from a remote with nothing in it yet leaves it empty too: right after the window's
+/// own fetch worked, its time is taken (`read::fetched_just_now`, `empty_is_time`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fetched {
     Never,
@@ -112,10 +114,10 @@ pub const EMPTY_FETCH_HEAD: &str = "FETCH_HEAD is empty: the last fetch brought 
 /// When a repo was last fetched, from its common git folder and its own (git keeps FETCH_HEAD in
 /// the git folder of the worktree the fetch ran in, so a linked worktree's fetch lands in its
 /// own): the newer time; with no time in either, unknown before never.
-pub fn fetched_in(common: &Path, own: Option<&Path>) -> Fetched {
-    let a = fetched(common);
+pub fn fetched_in(common: &Path, own: Option<&Path>, empty_is_time: bool) -> Fetched {
+    let a = fetched_with(common, empty_is_time);
     let Some(own) = own.filter(|o| !o.as_os_str().eq_ignore_ascii_case(common.as_os_str())) else { return a };
-    match (a, fetched(own)) {
+    match (a, fetched_with(own, empty_is_time)) {
         (Fetched::At(x), Fetched::At(y)) => Fetched::At(x.max(y)),
         (Fetched::At(t), _) | (_, Fetched::At(t)) => Fetched::At(t),
         (Fetched::Unknown(w), _) | (_, Fetched::Unknown(w)) => Fetched::Unknown(w),
@@ -124,9 +126,13 @@ pub fn fetched_in(common: &Path, own: Option<&Path>) -> Fetched {
 }
 
 pub fn fetched(common: &Path) -> Fetched {
+    fetched_with(common, false)
+}
+
+fn fetched_with(common: &Path, empty_is_time: bool) -> Fetched {
     let p = common.join("FETCH_HEAD");
     match std::fs::metadata(crate::host::path_from_wide(&crate::walk::long(&crate::walk::units(&p)))) {
-        Ok(m) if m.len() == 0 => Fetched::Unknown(EMPTY_FETCH_HEAD.into()),
+        Ok(m) if m.len() == 0 && !empty_is_time => Fetched::Unknown(EMPTY_FETCH_HEAD.into()),
         Ok(m) => match m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
             Some(d) => Fetched::At(d.as_secs() as i64),
             None => Fetched::Unknown("FETCH_HEAD's time could not be read".into()),

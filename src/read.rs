@@ -1230,6 +1230,16 @@ pub fn hold_found(ctx: &Ctx, found: &Found, remotes: &[PathBuf]) -> Result<(Ctx,
     Ok((Ctx { held: Some(std::sync::Arc::new(Holds { repo, also, via, files: Default::default() })), ..ctx.clone() }, f))
 }
 
+/// A repo read again right after VibeRepos's own fetch of it worked: an empty FETCH_HEAD is then
+/// that fetch's time (a remote with nothing in it yet leaves the file empty), not the unknown a
+/// read on its own has to say (`ops::Fetched`). The window's fetch calls it (the command line's
+/// fetch gives no fetch time).
+pub fn fetched_just_now(info: &mut Info, found: &Found) {
+    if matches!(&info.fetched, Fetched::Unknown(w) if w == crate::ops::EMPTY_FETCH_HEAD) {
+        info.fetched = found.common.as_deref().map(|c| crate::ops::fetched_in(c, found.gitdir.as_deref(), true)).unwrap_or(Fetched::Never);
+    }
+}
+
 /// Read one repo, as found by the walk.
 pub fn read(ctx: &Ctx, found: &Found) -> Info {
     if !found.kind.readable() {
@@ -1293,7 +1303,7 @@ pub fn read(ctx: &Ctx, found: &Found) -> Info {
     } else {
         found.gitdir.as_deref().map(crate::ops::in_progress).unwrap_or(Ok(None)).map_err(|e| Failure::new(format!("unknown: {}", crate::text::clean(&e))))
     };
-    info.fetched = found.common.as_deref().map(|c| crate::ops::fetched_in(c, found.gitdir.as_deref())).unwrap_or(Fetched::Never);
+    info.fetched = found.common.as_deref().map(|c| crate::ops::fetched_in(c, found.gitdir.as_deref(), false)).unwrap_or(Fetched::Never);
     if !bare {
         info.submodules = submodules_in(&found.path, ctx.reach);
         info.lfs = uses_lfs_in(found, ctx.reach);
