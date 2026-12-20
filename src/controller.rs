@@ -355,6 +355,21 @@ pub struct App {
     held_jobs: RefCell<Vec<Held>>,
     check_rows: Rc<VecModel<CheckRow>>,
     check_timer: Timer,
+    /// Repos (by lowercased path) whose fetch worked this session and left FETCH_HEAD empty: the
+    /// file's modified time then, so later reads keep that fetch's time (`read::fetched_as_kept`).
+    kept_fetches: KeptFetches,
+}
+
+type KeptFetches = Arc<Mutex<HashMap<String, std::time::SystemTime>>>;
+
+/// A read of `f` from a worker: an empty FETCH_HEAD a worked fetch left this session keeps its time.
+fn read_keeping(backend: &dyn Backend, git: &Git, f: &Found, kept: &KeptFetches) -> Info {
+    let mut info = backend.read(git, f);
+    let t = kept.lock().unwrap_or_else(|e| e.into_inner()).get(&f.path.to_string_lossy().to_lowercase()).copied();
+    if let Some(t) = t {
+        crate::read::fetched_as_kept(&mut info, f, t);
+    }
+    info
 }
 
 fn s(t: impl AsRef<str>) -> SharedString {
@@ -387,6 +402,7 @@ impl App {
             held_jobs: RefCell::new(Vec::new()),
             check_rows: Rc::new(VecModel::default()),
             check_timer: Timer::default(),
+            kept_fetches: KeptFetches::default(),
         });
         *app.me.borrow_mut() = Rc::downgrade(&app);
         APP.with(|a| *a.borrow_mut() = Rc::downgrade(&app));
@@ -932,12 +948,12 @@ impl App {
         let work: Vec<Work> = jobs
             .into_iter()
             .map(|(i, f)| {
-                let (backend, git, cancel) = (self.svc.backend.clone(), git.clone(), cancel.clone());
+                let (backend, git, cancel, kept) = (self.svc.backend.clone(), git.clone(), cancel.clone(), self.kept_fetches.clone());
                 Box::new(move |send: &dyn Fn(Msg)| {
                     if cancel.load(Ordering::SeqCst) {
                         return; // a newer scan: its own reads answer
                     }
-                    send(Msg::Read(seq, i, Box::new(backend.read(&git, &f))));
+                    send(Msg::Read(seq, i, Box::new(read_keeping(&*backend, &git, &f, &kept))));
                 }) as Box<dyn FnOnce(&dyn Fn(Msg)) + Send>
             })
             .collect();
@@ -1045,7 +1061,7 @@ impl App {
         let work: Vec<Work> = jobs
             .into_iter()
             .map(|(lead, found, members)| {
-                let (backend, git, stop) = (self.svc.backend.clone(), git.clone(), stop.clone());
+                let (backend, git, stop, kept) = (self.svc.backend.clone(), git.clone(), stop.clone(), self.kept_fetches.clone());
                 Box::new(move |send: &dyn Fn(Msg)| {
                     if stop.load(Ordering::SeqCst) {
                         send(Msg::FetchNotStarted(id, lead));
@@ -1057,11 +1073,14 @@ impl App {
                     let reads: Vec<(usize, Info)> = members
                         .iter()
                         .map(|(i, f)| {
-                            let mut info = backend.read(&git, f);
                             // A fetch that worked from a remote with nothing in it yet leaves
-                            // FETCH_HEAD empty: that is this fetch's time.
-                            if o == Outcome::Fetched {
-                                crate::read::fetched_just_now(&mut info, f);
+                            // FETCH_HEAD empty: that is this fetch's time, kept for the session.
+                            if o != Outcome::Fetched {
+                                return (*i, read_keeping(&*backend, &git, f, &kept));
+                            }
+                            let mut info = backend.read(&git, f);
+                            if let Some(t) = crate::read::fetched_just_now(&mut info, f) {
+                                kept.lock().unwrap_or_else(|e| e.into_inner()).insert(f.path.to_string_lossy().to_lowercase(), t);
                             }
                             (*i, info)
                         })

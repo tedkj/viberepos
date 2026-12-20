@@ -99,7 +99,8 @@ pub fn in_progress(gitdir: &Path) -> Result<Option<Op>, String> {
 /// (measured, git 2.53: also with one remote), so after a fetch that reached nobody (offline) the
 /// file is new and empty, and its time would say every such repo was fetched just now. A fetch
 /// that worked from a remote with nothing in it yet leaves it empty too: right after the window's
-/// own fetch worked, its time is taken (`read::fetched_just_now`, `empty_is_time`).
+/// own fetch worked, its time is taken (`read::fetched_just_now`, `empty_is_time`) and kept for the
+/// session while the file stays that one (`read::fetched_as_kept`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fetched {
     Never,
@@ -129,9 +130,22 @@ pub fn fetched(common: &Path) -> Fetched {
     fetched_with(common, false)
 }
 
+fn fetch_head(dir: &Path) -> std::io::Result<std::fs::Metadata> {
+    std::fs::metadata(crate::host::path_from_wide(&crate::walk::long(&crate::walk::units(&dir.join("FETCH_HEAD")))))
+}
+
+/// The modified time of the newer of the FETCH_HEAD files `fetched_in` looks at, as finely as the
+/// file system keeps it: a fetch that ran since, worked or not, rewrites the file and changes it.
+pub fn fetch_head_modified(common: &Path, own: Option<&Path>) -> Option<std::time::SystemTime> {
+    let t = |d: &Path| fetch_head(d).ok().and_then(|m| m.modified().ok());
+    match (t(common), own.and_then(t)) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 fn fetched_with(common: &Path, empty_is_time: bool) -> Fetched {
-    let p = common.join("FETCH_HEAD");
-    match std::fs::metadata(crate::host::path_from_wide(&crate::walk::long(&crate::walk::units(&p)))) {
+    match fetch_head(common) {
         Ok(m) if m.len() == 0 && !empty_is_time => Fetched::Unknown(EMPTY_FETCH_HEAD.into()),
         Ok(m) => match m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
             Some(d) => Fetched::At(d.as_secs() as i64),

@@ -1233,10 +1233,31 @@ pub fn hold_found(ctx: &Ctx, found: &Found, remotes: &[PathBuf]) -> Result<(Ctx,
 /// A repo read again right after VibeRepos's own fetch of it worked: an empty FETCH_HEAD is then
 /// that fetch's time (a remote with nothing in it yet leaves the file empty), not the unknown a
 /// read on its own has to say (`ops::Fetched`). The window's fetch calls it (the command line's
-/// fetch gives no fetch time).
-pub fn fetched_just_now(info: &mut Info, found: &Found) {
-    if matches!(&info.fetched, Fetched::Unknown(w) if w == crate::ops::EMPTY_FETCH_HEAD) {
-        info.fetched = found.common.as_deref().map(|c| crate::ops::fetched_in(c, found.gitdir.as_deref(), true)).unwrap_or(Fetched::Never);
+/// fetch gives no fetch time). When it took that time, it gives the file's modified time for the
+/// window to keep (`fetched_as_kept`).
+pub fn fetched_just_now(info: &mut Info, found: &Found) -> Option<std::time::SystemTime> {
+    if !matches!(&info.fetched, Fetched::Unknown(w) if w == crate::ops::EMPTY_FETCH_HEAD) {
+        return None;
+    }
+    let Some(common) = found.common.as_deref() else {
+        info.fetched = Fetched::Never;
+        return None;
+    };
+    info.fetched = crate::ops::fetched_in(common, found.gitdir.as_deref(), true);
+    if matches!(info.fetched, Fetched::At(_)) { crate::ops::fetch_head_modified(common, found.gitdir.as_deref()) } else { None }
+}
+
+/// A later read in the same session of a repo whose empty FETCH_HEAD `fetched_just_now` took as a
+/// fetch's time (`kept`, the file's modified time then): the time holds while the file is still
+/// that one. Any fetch since, one that failed too, rewrote it, so it reads unknown again. After a
+/// restart nothing is kept: the file alone cannot tell an empty remote from a fetch that failed.
+pub fn fetched_as_kept(info: &mut Info, found: &Found, kept: std::time::SystemTime) {
+    if matches!(&info.fetched, Fetched::Unknown(w) if w == crate::ops::EMPTY_FETCH_HEAD)
+        && let Some(common) = found.common.as_deref()
+        && crate::ops::fetch_head_modified(common, found.gitdir.as_deref()) == Some(kept)
+        && let Ok(d) = kept.duration_since(std::time::UNIX_EPOCH)
+    {
+        info.fetched = Fetched::At(d.as_secs() as i64);
     }
 }
 
