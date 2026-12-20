@@ -391,8 +391,9 @@ impl Ctx {
             None => None,
         };
         // A `;` in the path above the repo: no ceiling can be given for those folders, so git is
-        // started only when none of them could be a repo it would read instead of this one.
-        if run::repo_above(&run::ceiling(repo).1) {
+        // started only when none of them could be a repo it would read instead of this one, or
+        // when git takes the repo's own git folder and so never walks up to them.
+        if run::repo_above(&run::ceiling(repo).1) && !run::own_git_folder(repo, self.reach) {
             return run::Output { ended: Ended::NotStarted(run::REPO_ABOVE.into()), stdout: Vec::new(), stderr: Vec::new() };
         }
         let args = self.args(repo, overrides, command, fetch);

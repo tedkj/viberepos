@@ -115,9 +115,9 @@ pub fn git_env(base: impl IntoIterator<Item = (OsString, OsString)>, ceiling: Op
     out
 }
 
-/// Why git is not started for a repo that sits under a folder with `;` in its name while that
-/// folder, or one between it and the repo, holds a repo of its own (`ceiling`).
-pub const REPO_ABOVE: &str = "not started: a folder above it with ; in its name holds a repo of its own, and git cannot be kept from reading that one instead";
+/// Why git is not started for a repo whose own git folder git does not take (`own_git_folder`)
+/// while a folder above it that no ceiling can cover holds a repo of its own (`ceiling`).
+pub const REPO_ABOVE: &str = "not started: git does not take this folder's own .git, and a ; in the path above it means git cannot be kept from reading a repo higher up instead";
 
 fn has_semicolon(p: &Path) -> bool {
     use std::os::windows::ffi::OsStrExt;
@@ -148,6 +148,46 @@ pub fn ceiling(repo: &Path) -> (Option<&Path>, Vec<&Path>) {
 pub fn repo_above(open: &[&Path]) -> bool {
     let there = |p: PathBuf| !matches!(std::fs::symlink_metadata(&p), Err(e) if matches!(e.raw_os_error(), Some(2 | 3)));
     open.iter().any(|a| there(a.join(".git")) || there(a.join("HEAD")))
+}
+
+/// Whether git takes `repo`'s own git folder, and so never walks up past it whatever is above: a
+/// `.git` file naming a git folder (a submodule, a linked worktree, a separate git folder), a
+/// `.git` folder that is one, or `repo` itself being one (a bare repo), looked at in git's order.
+/// A git folder as git tells one: a HEAD that names a ref or a commit, and `objects` and `refs`
+/// in its common folder. Under `Reach::Here` nothing off this PC is opened; anything that cannot
+/// be read counts as not taken.
+pub fn own_git_folder(repo: &Path, reach: crate::walk::Reach) -> bool {
+    use crate::walk::Reach;
+    let here = |p: &Path| reach == Reach::Ask || crate::walk::here_through_junctions(p);
+    let read = |p: &Path| crate::gitconfig::read_capped_in(p, crate::discover::GIT_FILE_MAX, reach).map_err(|_| ());
+    let git_folder = |d: &Path| -> bool {
+        let Ok(Some(head)) = read(&d.join("HEAD")) else { return false };
+        let named = match head.strip_prefix(b"ref:") {
+            Some(rest) => rest.trim_ascii_start().starts_with(b"refs/"),
+            None => head.len() >= 40 && head[..40].iter().all(u8::is_ascii_hexdigit),
+        };
+        let common = match read(&d.join("commondir")) {
+            Ok(None) => Some(d.to_path_buf()),
+            Ok(Some(b)) => match crate::discover::parse_commondir(&b, d) {
+                Ok(c) => Some(c.unwrap_or_else(|| d.to_path_buf())),
+                Err(_) => None,
+            },
+            Err(()) => None,
+        };
+        named && common.is_some_and(|c| ["objects", "refs"].iter().all(|n| here(&c.join(n)) && c.join(n).is_dir()))
+    };
+    let dot = repo.join(".git");
+    if !here(&dot) {
+        return false;
+    }
+    match std::fs::metadata(&dot) {
+        Ok(m) if m.is_file() => match read(&dot) {
+            Ok(Some(b)) => crate::discover::parse_git_file(&b, repo).is_ok_and(|g| here(&g) && git_folder(&g)),
+            _ => false,
+        },
+        Ok(m) if m.is_dir() => git_folder(&dot) || git_folder(repo),
+        _ => git_folder(repo),
+    }
 }
 
 /// The home folder as Git for Windows works it out when it starts: `HOME` when set; else
