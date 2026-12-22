@@ -156,6 +156,11 @@ impl Row {
         info.first_error().map(|f| f.short.clone())
     }
 
+    /// Its LFS files, or files with another git filter, were left out of the counts.
+    pub fn files_unchecked(&self) -> bool {
+        self.info.as_ref().is_some_and(|i| i.status.is_ok() && (i.lfs || i.filtered))
+    }
+
     pub fn dirty(&self) -> bool {
         self.status().is_some_and(|s| s.dirty())
     }
@@ -345,6 +350,9 @@ pub fn cells(r: &Row, v: &View) -> Cells {
                 Head::Unknown => "branch unknown".into(),
             };
             c.changes = changes_text(s);
+            if !s.dirty() && r.files_unchecked() {
+                c.changes.push_str(" · some unchecked");
+            }
             c.conflicts = s.conflicts > 0;
             c.sync = match (&s.upstream, s.ab) {
                 (Some(_), Some((0, 0))) => "up to date".into(),
