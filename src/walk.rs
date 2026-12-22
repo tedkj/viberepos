@@ -753,8 +753,9 @@ fn unc_probe() -> (Probe, Duration) {
     (attributes, UNC_WAIT)
 }
 
-/// The servers an earlier probe is still waiting on: not asked again until it ends.
-static WAITING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// The servers an earlier probe is still waiting on, each with when that probe's wait is over: not
+/// asked again until it ends.
+static WAITING: std::sync::Mutex<Vec<(String, Instant)>> = std::sync::Mutex::new(Vec::new());
 
 /// Where a path the repo's own files name (a gitdir, an include, a common folder) leads, told
 /// before anything opens it, from what the path resolves to rather than how it is spelled.
@@ -974,30 +975,37 @@ fn slow_words(path: &Path) -> String {
     format!("{} is on a server that did not answer in {} s; Refresh asks it again", crate::text::shown_path(path), UNC_WAIT.as_secs())
 }
 
-/// `probe(path)` on a thread of its own, waited for at most `wait`. None: no answer in time, or
-/// an earlier probe of the same server is still waiting (that thread ends with the network's
-/// own timeout; at most one per server).
+/// `probe(path)` on a thread of its own, waited for at most `wait`, the wait for an earlier probe
+/// of the same server included (repos on one drive are read at the same time). None: no answer in
+/// time, or that earlier probe is past its own wait (its thread ends with the network's own
+/// timeout; at most one per server).
 fn bounded(server: &str, path: &Path, wait: Duration, probe: Probe) -> Option<Result<Option<u32>, u32>> {
     let waiting = || WAITING.lock().unwrap_or_else(|e| e.into_inner());
-    {
+    let until = Instant::now() + wait;
+    loop {
         let mut w = waiting();
-        if w.iter().any(|s| s == server) {
+        let Some(over) = w.iter().find(|(s, _)| s == server).map(|x| x.1) else {
+            w.push((server.to_string(), until));
+            break;
+        };
+        drop(w);
+        if Instant::now() >= over.min(until) {
             return None;
         }
-        w.push(server.to_string());
+        std::thread::sleep(Duration::from_millis(5));
     }
     let (tx, rx) = std::sync::mpsc::channel();
     let (s, p) = (server.to_string(), path.to_path_buf());
     let started = std::thread::Builder::new().name("unc-probe".into()).spawn(move || {
         let r = probe(&p);
-        WAITING.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| *x != s);
+        WAITING.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| x.0 != s);
         let _ = tx.send(r);
     });
     if started.is_err() {
-        waiting().retain(|x| x != server);
+        waiting().retain(|x| x.0 != server);
         return None;
     }
-    rx.recv_timeout(wait).ok()
+    rx.recv_timeout(until.saturating_duration_since(Instant::now())).ok()
 }
 
 /// A path the repo's own files name (an include, a linked worktree's common folder) is asked
@@ -1139,7 +1147,7 @@ fn reprobe(found: &mut [Found]) {
         .collect();
     let (_, wait) = unc_probe();
     let deadline = Instant::now() + wait;
-    while Instant::now() < deadline && WAITING.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|s| servers.contains(s)) {
+    while Instant::now() < deadline && WAITING.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|s| servers.contains(&s.0)) {
         std::thread::sleep(Duration::from_millis(50));
     }
     for i in pending {
