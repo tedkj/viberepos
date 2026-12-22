@@ -427,7 +427,7 @@ pub fn sync_tip(r: &Row, v: &View) -> String {
         (Some(u), Some((a, b))) => format!("Against {} as of {when}: ahead {a}, behind {b}", clean(u)),
         (Some(u), None) if s.unborn() => format!("No commits yet, so nothing is pushed to {}", clean(u)),
         (Some(u), None) => format!("{} was deleted on the remote (as of {when})", clean(u)),
-        _ if r.submodule_head() == Some(OnRemote::No) => "Its commit is on no remote".into(),
+        _ if r.submodule_head() == Some(OnRemote::No) => "Its commit is on no remote branch or tag".into(),
         _ => String::new(),
     }
 }

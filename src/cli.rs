@@ -1966,7 +1966,7 @@ fn show(repo: &OsStr, private: bool, svc: &Services) -> Result<J, Failure> {
     } else if on_detached_head(&row) && matches!(row.found.kind, RepoKind::Submodule { .. }) {
         Some(match row.submodule_head() {
             Some(OnRemote::Yes) => "A submodule's HEAD is detached, as git leaves it.",
-            Some(OnRemote::No) => "Its HEAD is detached, and its commit is on no remote.",
+            Some(OnRemote::No) => "Its HEAD is detached, and its commit is on no remote branch or tag.",
             _ => "Its HEAD is detached, and git did not say whether its commit is on a remote.",
         })
     } else if on_detached_head(&row) {
