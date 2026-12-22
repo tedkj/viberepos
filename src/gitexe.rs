@@ -243,7 +243,8 @@ pub fn judged(p: &Path) -> Judged {
 /// over is never started; one judged bad ends the search (`Found::Refused`), since the
 /// window would have run it, so no later git is used in its place; the first held file is asked
 /// its version by its proved plain path. The git chosen in the window is the person's explicit
-/// choice: anything but nothing there (or a folder, as the window passes over) ends the search.
+/// choice: anything but nothing there (or a folder, as the window passes over) ends the search,
+/// except that one that is held but too old or broken gives way to the rest, as in `search`.
 pub fn find_in(chosen: Option<&Path>, reach: crate::walk::Reach) -> (Found, Vec<(PathBuf, &'static str)>) {
     if reach == crate::walk::Reach::Ask {
         return (find(chosen, false).0, Vec::new());
@@ -257,7 +258,16 @@ fn first_held(order: &[PathBuf], first_chosen: bool, judge: &dyn Fn(&Path) -> Ju
     let mut passed = Vec::new();
     for (i, p) in order.iter().enumerate() {
         match judge(p) {
-            Judged::Held(plain) => return (probe(&plain), passed),
+            Judged::Held(plain) => {
+                let found = probe(&plain);
+                if i == 0 && first_chosen && found.git().is_none() {
+                    // The same file named again in PATH is not asked twice.
+                    let rest: Vec<PathBuf> = order[1..].iter().filter(|q| !q.as_os_str().eq_ignore_ascii_case(p.as_os_str())).cloned().collect();
+                    let (other, passed) = first_held(&rest, false, judge, probe);
+                    return (if other.git().is_some() { other } else { found }, passed);
+                }
+                return (found, passed);
+            }
             Judged::Passed(why) if !(i == 0 && first_chosen) || matches!(why, "not_found" | "not_a_folder" | "not_a_file") => passed.push((p.clone(), why)),
             Judged::Passed(why) | Judged::Refused(why) => return (Found::Refused { exe: p.clone(), why }, passed),
         }
