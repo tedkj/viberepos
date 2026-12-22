@@ -357,6 +357,7 @@ pub fn cells(r: &Row, v: &View) -> Cells {
             c.sync = match (&s.upstream, s.ab) {
                 (Some(_), Some((0, 0))) => "up to date".into(),
                 (Some(_), Some((a, b))) => [(a > 0).then(|| format!("↑{a}")), (b > 0).then(|| format!("↓{b}"))].into_iter().flatten().collect::<Vec<_>>().join(" "),
+                (Some(_), None) if s.unborn() => "nothing pushed".into(),
                 (Some(_), None) => "upstream gone".into(),
                 (None, _) if r.submodule_head() == Some(OnRemote::No) => "not pushed".into(),
                 (None, _) if matches!(s.head, Head::Detached) => String::new(),
@@ -424,6 +425,7 @@ pub fn sync_tip(r: &Row, v: &View) -> String {
     };
     match (&s.upstream, s.ab) {
         (Some(u), Some((a, b))) => format!("Against {} as of {when}: ahead {a}, behind {b}", clean(u)),
+        (Some(u), None) if s.unborn() => format!("No commits yet, so nothing is pushed to {}", clean(u)),
         (Some(u), None) => format!("{} was deleted on the remote (as of {when})", clean(u)),
         _ if r.submodule_head() == Some(OnRemote::No) => "Its commit is on no remote".into(),
         _ => String::new(),

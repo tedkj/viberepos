@@ -1486,7 +1486,7 @@ fn upstream_of(r: &Row) -> J {
     match &s.upstream {
         Some(u) => {
             let (a, b) = s.ab.unwrap_or((0, 0));
-            obj! { "name" => outside(u), "ahead" => a, "behind" => b, "gone" => s.ab.is_none() }
+            obj! { "name" => outside(u), "ahead" => a, "behind" => b, "gone" => s.upstream_gone() }
         }
         None => J::Null,
     }

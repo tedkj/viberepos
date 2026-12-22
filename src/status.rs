@@ -21,7 +21,7 @@ pub struct Status {
     /// The commit checked out; None: no commits yet (`(initial)`).
     pub oid: Option<String>,
     pub upstream: Option<String>,
-    /// Ahead and behind the upstream as of the last fetch; None with an upstream: it is gone.
+    /// Ahead and behind the upstream as of the last fetch; None with an upstream: it is gone, or there are no commits yet.
     pub ab: Option<(u32, u32)>,
     pub stash: u32,
     pub staged: u32,
@@ -31,8 +31,10 @@ pub struct Status {
 }
 
 impl Status {
+    /// The upstream was deleted. With no commits yet git gives no ahead and behind either (a clone
+    /// of an empty repo), and that upstream is not gone.
     pub fn upstream_gone(&self) -> bool {
-        self.upstream.is_some() && self.ab.is_none()
+        self.upstream.is_some() && self.ab.is_none() && !self.unborn()
     }
     pub fn unborn(&self) -> bool {
         self.oid.is_none()
