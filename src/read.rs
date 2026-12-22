@@ -9,7 +9,7 @@ use crate::discover::Kind;
 use crate::gitconfig;
 use crate::gitexe::Git;
 use crate::ops::{Fetched, Op};
-use crate::refs::{Branch, Commit, Remote, Worktree};
+use crate::refs::{Branch, Commit, OnRemote, Remote, Worktree};
 use crate::run::{self, Ended};
 use crate::status::Status;
 use crate::walk::Found;
@@ -138,6 +138,8 @@ pub struct Info {
     /// Some of its tracked files have a git filter other than LFS: they are left out of status
     /// (`FILTER_NOTE`).
     pub filtered: bool,
+    /// For a submodule on a detached HEAD, whether that commit is on a remote.
+    pub head_on_remote: OnRemote,
 }
 
 /// The detail panel's words for a repo that uses Git LFS.
@@ -180,6 +182,7 @@ impl Info {
             gone: false,
             lfs: false,
             filtered: false,
+            head_on_remote: OnRemote::NotChecked,
         }
     }
 
@@ -1261,6 +1264,19 @@ pub fn fetched_as_kept(info: &mut Info, found: &Found, kept: std::time::SystemTi
     }
 }
 
+/// Whether each commit in `tips` is on a remote: git lists the commits of `revs` that no
+/// remote-tracking ref holds, and a tip among them is on none.
+fn on_remote(ctx: &Ctx, repo: &Path, overrides: &[String], revs: &[&str], tips: &[&str]) -> Vec<OnRemote> {
+    let command: Vec<&str> = ["rev-list"].iter().chain(revs).copied().collect();
+    let left = ctx.call(repo, overrides, &command, ctx.timeout, false);
+    let one = |tip: &str| match &left {
+        Ok(o) if o.split(|&b| b == b'\n').any(|l| l.trim_ascii() == tip.as_bytes()) => OnRemote::No,
+        Ok(_) => OnRemote::Yes,
+        Err(_) => OnRemote::NotChecked,
+    };
+    tips.iter().map(|t| one(t)).collect()
+}
+
 /// Read one repo, as found by the walk.
 pub fn read(ctx: &Ctx, found: &Found) -> Info {
     if !found.kind.readable() {
@@ -1404,6 +1420,30 @@ pub fn read(ctx: &Ctx, found: &Found) -> Info {
     };
     let listed = ctx.call(path, &overrides, &crate::fetch::REMOTES, t, false);
     info.remotes = listed.as_ref().map_err(Clone::clone).and_then(|o| crate::refs::parse_remotes(o).map_err(Failure::new));
+    // Where neither an ahead count nor a missing upstream tells of commits not pushed: a branch
+    // whose upstream was deleted, and a submodule on a detached HEAD, as git leaves it.
+    if info.remotes.as_ref().is_ok_and(|r| !r.is_empty()) {
+        if let Ok(bs) = &mut info.branches
+            && bs.iter().any(|b| b.gone)
+        {
+            let tips: Vec<String> = bs.iter().map(|b| b.tip.clone()).collect();
+            let on = on_remote(ctx, path, &overrides, &["--branches", "--not", "--remotes"], &tips.iter().map(String::as_str).collect::<Vec<_>>());
+            for (b, on) in bs.iter_mut().zip(on).filter(|(b, _)| b.gone) {
+                b.on_remote = on;
+            }
+        }
+        if let Ok(crate::status::Status { head: crate::status::Head::Detached, oid: Some(oid), .. }) = &info.status
+            && matches!(found.kind, Kind::Submodule { .. })
+        {
+            // A tag counts too (a submodule often sits on a release's), and so does a commit a
+            // shallow clone was cut at: git got that one from the remote.
+            info.head_on_remote = on_remote(ctx, path, &overrides, &["--max-count=1", "HEAD", "--not", "--remotes", "--tags"], &[oid])[0];
+            let cut_at = |c: &Path| matches!(gitconfig::read_capped_in(&c.join("shallow"), gitconfig::MAX_FILE, ctx.reach), Ok(Some(s)) if s.split(|&b| b == b'\n').any(|l| l == oid.as_bytes()));
+            if info.head_on_remote == OnRemote::No && found.common.as_deref().is_some_and(cut_at) {
+                info.head_on_remote = OnRemote::Yes;
+            }
+        }
+    }
     info.worktrees = if bare { Ok(Vec::new()) } else { ctx.call(path, &overrides, &["worktree", "list", "--porcelain", "-z"], t, false).and_then(|o| crate::refs::parse_worktrees(&o).map_err(Failure::new)) };
     // The command line: what `fetch` would make of the person's own rewrites, by the same
     // judgement (`fetch::opened_from`, on the same `git remote -v` listing: no second git start),

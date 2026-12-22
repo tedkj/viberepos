@@ -191,6 +191,7 @@ pub fn info(branch: &str, remote: Option<&str>, days: i64) -> Info {
         gone: false,
         lfs: false,
         filtered: false,
+        head_on_remote: crate::refs::OnRemote::Yes,
     }
 }
 
@@ -235,6 +236,7 @@ pub fn office() -> Vec<(Found, Info)> {
         st(i).ab = None; // upstream gone
         if let Ok(b) = &mut i.branches {
             b[0].gone = true;
+            b[0].on_remote = crate::refs::OnRemote::Yes;
         }
         i.op = Ok(Some(Op::Merging));
         st(i).conflicts = 1;

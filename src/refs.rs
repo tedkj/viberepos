@@ -2,6 +2,16 @@
 //! upstream and how far apart they are), `log -1` (the last commit), `remote -v` (the fetch
 //! URLs) and `worktree list --porcelain -z`. Malformed output is an error, never a guess.
 
+/// Whether a commit is on a remote, as this repo's remote-tracking refs have it (`read::on_remote`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OnRemote {
+    Yes,
+    No,
+    /// Not asked, or git did not say: never taken for pushed.
+    #[default]
+    NotChecked,
+}
+
 /// A local branch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Branch {
@@ -11,12 +21,16 @@ pub struct Branch {
     pub behind: u32,
     /// Its upstream was deleted (`[gone]`).
     pub gone: bool,
+    /// Its last commit.
+    pub tip: String,
+    /// For a gone one, whether its commits are on a remote all the same.
+    pub on_remote: OnRemote,
 }
 
-/// The format the for-each-ref call asks for: name, upstream and track, NUL-separated (refs
+/// The format the for-each-ref call asks for: name, upstream, track and last commit, NUL-separated (refs
 /// cannot hold NUL or a line break, so one line is one branch). for-each-ref has no `-z`
 /// option.
-pub const BRANCH_FORMAT: &str = "--format=%(refname:short)%00%(upstream:short)%00%(upstream:track,nobracket)";
+pub const BRANCH_FORMAT: &str = "--format=%(refname:short)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(objectname)";
 
 /// `ahead 2, behind 1`, `ahead 2`, `behind 1`, `gone` or empty.
 pub fn parse_track(t: &str) -> Result<(u32, u32, bool), String> {
@@ -49,11 +63,11 @@ pub fn parse_branches(out: &[u8]) -> Result<Vec<Branch>, String> {
             continue;
         }
         let f: Vec<&str> = line.split('\0').collect();
-        if f.len() != 3 || f[0].is_empty() {
+        if f.len() != 4 || f[0].is_empty() {
             return Err("branch list not understood".into());
         }
         let (ahead, behind, gone) = parse_track(f[2])?;
-        v.push(Branch { name: f[0].to_string(), upstream: (!f[1].is_empty()).then(|| f[1].to_string()), ahead, behind, gone });
+        v.push(Branch { name: f[0].to_string(), upstream: (!f[1].is_empty()).then(|| f[1].to_string()), ahead, behind, gone, tip: f[3].to_string(), on_remote: OnRemote::NotChecked });
     }
     Ok(v)
 }

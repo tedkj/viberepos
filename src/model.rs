@@ -6,6 +6,7 @@
 use crate::discover::Kind;
 use crate::ops::Fetched;
 use crate::read::{Failure, Info};
+use crate::refs::{Branch, OnRemote};
 use crate::remote;
 use crate::status::Head;
 use crate::text::{clean, count};
@@ -183,24 +184,37 @@ impl Row {
         self.remotes().is_some_and(|r| r.is_empty())
     }
 
-    /// Other local branches with work that is not on a remote: ahead of their upstream, or with
-    /// no upstream while a remote exists.
+    /// Other local branches with work that is not on a remote: ahead of their upstream, or, while
+    /// a remote exists, with no upstream or with commits on no remote after it was deleted.
     pub fn other_unpushed(&self) -> usize {
         let Some(info) = &self.info else { return 0 };
         let Ok(branches) = &info.branches else { return 0 };
         let has_remote = self.has_remote();
         let current = self.current();
-        branches.iter().filter(|b| Some(b.name.as_str()) != current && (b.ahead > 0 || (b.upstream.is_none() && has_remote))).count()
+        branches.iter().filter(|b| Some(b.name.as_str()) != current && (b.ahead > 0 || (has_remote && (b.upstream.is_none() || left_behind(b))))).count()
     }
 
-    /// The current branch has commits and no upstream while a remote exists.
+    /// The current branch has commits and no upstream while a remote exists, or commits on no
+    /// remote after its upstream was deleted.
     fn current_unpublished(&self) -> bool {
         let Some(s) = self.status() else { return false };
-        matches!(s.head, Head::Branch(_)) && !s.unborn() && s.upstream.is_none() && self.has_remote()
+        let left = || self.info.as_ref().and_then(|i| i.branches.as_ref().ok()).is_some_and(|bs| bs.iter().any(|b| Some(b.name.as_str()) == self.current() && left_behind(b)));
+        matches!(s.head, Head::Branch(_)) && !s.unborn() && self.has_remote() && (s.upstream.is_none() || left())
+    }
+
+    /// For a submodule on a detached HEAD (as git leaves every one), whether its commit is on a
+    /// remote. None for any other row, and with no remote at all.
+    pub fn submodule_head(&self) -> Option<OnRemote> {
+        (matches!(self.found.kind, Kind::Submodule { .. }) && matches!(self.status()?.head, Head::Detached) && self.has_remote()).then_some(self.info.as_ref()?.head_on_remote)
+    }
+
+    /// git did not say whether some commits here are on a remote.
+    pub fn push_unknown(&self) -> bool {
+        self.submodule_head() == Some(OnRemote::NotChecked) || self.has_remote() && self.info.as_ref().and_then(|i| i.branches.as_ref().ok()).is_some_and(|bs| bs.iter().any(|b| b.gone && b.on_remote == OnRemote::NotChecked))
     }
 
     pub fn unpushed(&self) -> bool {
-        self.ahead() > 0 || self.other_unpushed() > 0 || self.current_unpublished()
+        self.ahead() > 0 || self.other_unpushed() > 0 || self.current_unpublished() || self.submodule_head() == Some(OnRemote::No)
     }
 
     pub fn matches(&self, f: Filter) -> bool {
@@ -240,6 +254,11 @@ impl Row {
     pub fn trouble(&self, v: &View) -> bool {
         self.error(v).is_some()
     }
+}
+
+/// Its upstream was deleted while it had commits that are on no remote.
+fn left_behind(b: &Branch) -> bool {
+    b.gone && b.on_remote == OnRemote::No
 }
 
 // ---------- what the columns say ----------
@@ -331,6 +350,7 @@ pub fn cells(r: &Row, v: &View) -> Cells {
                 (Some(_), Some((0, 0))) => "up to date".into(),
                 (Some(_), Some((a, b))) => [(a > 0).then(|| format!("↑{a}")), (b > 0).then(|| format!("↓{b}"))].into_iter().flatten().collect::<Vec<_>>().join(" "),
                 (Some(_), None) => "upstream gone".into(),
+                (None, _) if r.submodule_head() == Some(OnRemote::No) => "not pushed".into(),
                 (None, _) if matches!(s.head, Head::Detached) => String::new(),
                 (None, _) => "no upstream".into(),
             };
@@ -397,6 +417,7 @@ pub fn sync_tip(r: &Row, v: &View) -> String {
     match (&s.upstream, s.ab) {
         (Some(u), Some((a, b))) => format!("Against {} as of {when}: ahead {a}, behind {b}", clean(u)),
         (Some(u), None) => format!("{} was deleted on the remote (as of {when})", clean(u)),
+        _ if r.submodule_head() == Some(OnRemote::No) => "Its commit is on no remote".into(),
         _ => String::new(),
     }
 }
@@ -582,7 +603,11 @@ pub fn detail(r: &Row, v: &View) -> Vec<Line> {
         out.push(section("LOCAL BRANCHES"));
         for b in bs.iter().take(50) {
             let state = match (&b.upstream, b.gone) {
-                (Some(_), true) => "upstream gone".to_string(),
+                (Some(_), true) => match b.on_remote {
+                    OnRemote::Yes => "upstream gone".to_string(),
+                    OnRemote::No => "upstream gone, commits on no remote".into(),
+                    OnRemote::NotChecked => "upstream gone, commits not checked".into(),
+                },
                 (Some(u), false) if b.ahead + b.behind == 0 => format!("up to date with {}", clean(u)),
                 (Some(u), false) => format!("↑{} ↓{} against {}", b.ahead, b.behind, clean(u)),
                 (None, _) => "no upstream".into(),
