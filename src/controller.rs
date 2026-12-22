@@ -669,6 +669,10 @@ impl App {
     }
 
     fn git_found(&self, found: gitexe::Found, chosen: Option<PathBuf>, picked: bool) {
+        // A look of VibeRepos' own that answers after a git.exe the person chose meanwhile.
+        if !picked && matches!(self.st.borrow().git, GitState::Found(_)) {
+            return;
+        }
         let at_start = !self.st.borrow().started;
         let picked_now = picked && !at_start;
         let state = match &found {
