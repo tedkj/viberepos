@@ -1316,12 +1316,17 @@ impl App {
         });
         // The empty table.
         let roots = st.prefs.roots.clone().unwrap_or_default();
+        let failed: Vec<usize> = st.walked.as_ref().map(|w| w.root_errors.iter().map(|e| e.0).collect()).unwrap_or_default();
         let (note, action) = if roots.is_empty() && st.git != GitState::Looking && st.started {
             ("No folders to look in. Add the folder that holds your projects.".to_string(), "Add folder…")
         } else if st.rows.is_empty() && (st.scanning || st.git == GitState::Looking || !st.started) {
             ("Looking for repos…".into(), "")
         } else if st.rows.is_empty() {
-            (format!("No git repos under {}.", roots.iter().map(|r| clean(r)).collect::<Vec<_>>().join(", ")), "Add folder…")
+            // A root that could not be read is not one with no repos.
+            let named = |unread: bool| roots.iter().enumerate().filter(|(i, _)| failed.contains(i) == unread).map(|(_, r)| clean(r)).collect::<Vec<_>>().join(", ");
+            let (looked, unread) = (named(false), named(true));
+            let parts = [(!looked.is_empty()).then(|| format!("No git repos under {looked}.")), (!unread.is_empty()).then(|| format!("{unread} could not be read."))];
+            (parts.into_iter().flatten().collect::<Vec<_>>().join(" "), "Add folder…")
         } else if !st.name.trim().is_empty() {
             (format!("No repo's name holds \u{201C}{}\u{201D}{}.", clean(st.name.trim()), if filter == Filter::All { String::new() } else { format!(" among {}", filter.word().to_lowercase()) }), "")
         } else {
@@ -1384,7 +1389,9 @@ impl App {
             let total = st.rows.iter().filter(|r| r.found.kind.readable()).count();
             format!("Reading {} of {}", thousands((total - st.reading.min(total)) as u64), count(total, "repo", "repos"))
         } else if st.rows.is_empty() {
-            String::new()
+            let partial = st.walked.as_ref().and_then(|w| w.partial());
+            warn = partial.is_some();
+            partial.unwrap_or_default()
         } else {
             let mut t = model::summary(&st.rows);
             if let Some(at) = st.read_at {
@@ -1408,7 +1415,6 @@ impl App {
         ui.set_status_left(s(left));
         ui.set_status_warn(warn);
         // The roots dialog's list (notes from what is known: no disk read here).
-        let failed: Vec<usize> = st.walked.as_ref().map(|w| w.root_errors.iter().map(|e| e.0).collect()).unwrap_or_default();
         let items: Vec<RootItem> = roots
             .iter()
             .enumerate()
