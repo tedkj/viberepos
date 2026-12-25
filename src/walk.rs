@@ -447,7 +447,8 @@ pub struct Found {
 impl Found {
     /// The folder's name, as shown.
     pub fn name(&self) -> String {
-        crate::text::clean(&self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.path.to_string_lossy().into_owned()))
+        let name = self.path.file_name().unwrap_or(self.path.as_os_str());
+        crate::text::clean(&name.to_string_lossy())
     }
 
     /// Its own git folder is the common one (a main repo, a bare one or a submodule; not a

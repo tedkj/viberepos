@@ -124,6 +124,21 @@ impl Row {
         self.found.name()
     }
 
+    fn matches_name(&self, needle: &str) -> bool {
+        let name = self.name();
+        if name.to_lowercase().contains(needle) {
+            return true;
+        }
+        // A repo just under the root often has exactly the same relative path as its
+        // displayed name. Only fold and search it again if cleaning or a parent changed it.
+        let rel = self.found.rel.as_os_str();
+        if rel == std::ffi::OsStr::new(&name) {
+            return false;
+        }
+        drop(name);
+        rel.to_string_lossy().to_lowercase().contains(needle)
+    }
+
     fn status(&self) -> Option<&crate::status::Status> {
         self.info.as_ref()?.status.as_ref().ok()
     }
@@ -443,7 +458,7 @@ pub fn visible(rows: &[Row], order: &[usize], f: Filter, name: &str, v: &View) -
         .copied()
         .filter(|&i| {
             let r = &rows[i];
-            (r.matches(f) || r.trouble(v)) && (needle.is_empty() || r.name().to_lowercase().contains(&needle) || r.found.rel.to_string_lossy().to_lowercase().contains(&needle))
+            (r.matches(f) || r.trouble(v)) && (needle.is_empty() || r.matches_name(&needle))
         })
         .collect()
 }

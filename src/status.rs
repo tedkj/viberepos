@@ -59,6 +59,19 @@ fn valid_code(c: u8) -> bool {
     matches!(c, b'.' | b'M' | b'T' | b'A' | b'D' | b'R' | b'C' | b'U' | b'?' | b'!')
 }
 
+/// Read the change code without collecting a list of fields for each file. The last
+/// field is the whole path, including any spaces. The field before it is a score on a rename.
+fn change(record: &[u8], fields: usize, what: &str) -> Result<(u8, u8), String> {
+    let mut parts = record.splitn(fields, |&b| b == b' ');
+    let code = parts.nth(1).ok_or_else(|| bad(what))?;
+    // Two fields consumed, two to read at the end.
+    let before_path = parts.nth(fields - 4).ok_or_else(|| bad(what))?;
+    if parts.next().is_none_or(<[u8]>::is_empty) || (record[0] == b'2' && !matches!(before_path.first(), Some(b'R' | b'C'))) {
+        return Err(bad(what));
+    }
+    xy(code)
+}
+
 /// The output of the status call, every record NUL-ended.
 pub fn parse(out: &[u8]) -> Result<Status, String> {
     let mut s = Status::default();
@@ -104,19 +117,9 @@ pub fn parse(out: &[u8]) -> Result<Status, String> {
                     _ => {}
                 }
             }
-            b'1' => {
-                let f: Vec<&[u8]> = r.splitn(9, |&b| b == b' ').collect();
-                if f.len() != 9 || f[8].is_empty() {
-                    return Err(bad("a changed entry"));
-                }
-                count(&mut s, xy(f[1])?);
-            }
+            b'1' => count(&mut s, change(r, 9, "a changed entry")?),
             b'2' => {
-                let f: Vec<&[u8]> = r.splitn(10, |&b| b == b' ').collect();
-                if f.len() != 10 || f[9].is_empty() || !matches!(f[8].first(), Some(b'R' | b'C')) {
-                    return Err(bad("a renamed entry"));
-                }
-                count(&mut s, xy(f[1])?);
+                count(&mut s, change(r, 10, "a renamed entry")?);
                 // The original path follows as a record of its own.
                 match recs.next() {
                     Some(orig) if !orig.is_empty() => {}
@@ -124,11 +127,7 @@ pub fn parse(out: &[u8]) -> Result<Status, String> {
                 }
             }
             b'u' => {
-                let f: Vec<&[u8]> = r.splitn(11, |&b| b == b' ').collect();
-                if f.len() != 11 || f[10].is_empty() {
-                    return Err(bad("an unmerged entry"));
-                }
-                xy(f[1])?;
+                change(r, 11, "an unmerged entry")?;
                 s.conflicts += 1;
             }
             b'?' => {
