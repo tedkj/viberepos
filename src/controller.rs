@@ -309,6 +309,7 @@ struct State {
     refreshed_at: Option<i64>,
     scan_cancel: Arc<AtomicBool>,
     order: Vec<usize>,
+    in_path_order: bool,
     visible: Vec<usize>,
     selected: Option<usize>,
     /// The path to select again after a rescan.
@@ -328,6 +329,38 @@ struct State {
     /// runs, where its answer comes from.
     check_seq: u64,
     check_rx: Option<Receiver<(u64, Rows)>>,
+}
+
+impl State {
+    fn replace_rows(&mut self, found: Vec<Found>) {
+        self.rows = found.into_iter().map(Row::new).collect();
+        self.in_path_order = false;
+    }
+
+    fn update_order(&mut self, sort: Sort) {
+        // Paths stay fixed until the next walk, even as git answers change dates and counts.
+        if sort != Sort::Path || !self.in_path_order {
+            self.order = model::order(&self.rows, sort);
+            self.in_path_order = sort == Sort::Path;
+        }
+    }
+
+    fn shown_rows(&self) -> Vec<&Row> {
+        self.visible.iter().map(|&i| &self.rows[i]).collect()
+    }
+}
+
+/// When only the contents change, compare one row at a time without holding a second table.
+fn update_rows(model: &VecModel<RepoRow>, rows: impl ExactSizeIterator<Item = RepoRow>) {
+    if model.row_count() == rows.len() {
+        for (i, r) in rows.enumerate() {
+            if model.row_data(i).as_ref() != Some(&r) {
+                model.set_row_data(i, r);
+            }
+        }
+    } else {
+        model.set_vec(rows.collect::<Vec<_>>());
+    }
 }
 
 /// Work the tests hold back until `release`.
@@ -904,7 +937,7 @@ impl App {
         if roots.is_empty() {
             let mut st = self.st.borrow_mut();
             st.scanning = false;
-            st.rows.clear();
+            st.replace_rows(Vec::new());
             st.walked = None;
             st.selected = None;
             // Reads still out belong to the old scan and are dropped: none is awaited now.
@@ -929,7 +962,7 @@ impl App {
                 return;
             }
             st.scanning = false;
-            st.rows = w.found.iter().cloned().map(Row::new).collect();
+            st.replace_rows(w.found);
             st.walked = Some(Walked { found: Vec::new(), ..w });
             st.read_at = None;
             let keep = st.keep.take();
@@ -1243,13 +1276,13 @@ impl App {
         let v = self.view();
         let (filter, sort) = (self.filter(), self.sort_key());
         let mut st = self.st.borrow_mut();
-        st.order = model::order(&st.rows, sort);
+        st.update_order(sort);
         st.visible = model::visible(&st.rows, &st.order, filter, &st.name, &v);
         // The selection stays only while its row is shown.
         if st.selected.is_some_and(|i| !st.visible.contains(&i)) {
             st.selected = None;
         }
-        let rows: Vec<RepoRow> = st
+        let rows = st
             .visible
             .iter()
             .map(|&i| {
@@ -1294,17 +1327,8 @@ impl App {
                     selected: st.selected == Some(i),
                     a11y: s(a),
                 }
-            })
-            .collect();
-        if self.rows_model.row_count() == rows.len() {
-            for (i, r) in rows.into_iter().enumerate() {
-                if self.rows_model.row_data(i).as_ref() != Some(&r) {
-                    self.rows_model.set_row_data(i, r);
-                }
-            }
-        } else {
-            self.rows_model.set_vec(rows);
-        }
+            });
+        update_rows(&self.rows_model, rows);
         // The chips and their counts.
         let counts = model::chip_counts(&st.rows);
         let chips: Vec<ChipItem> = Filter::ALL.iter().enumerate().map(|(i, f)| ChipItem { label: s(f.word()), count: s(thousands(counts[i] as u64)), active: *f == filter }).collect();
@@ -1581,19 +1605,12 @@ impl App {
         }
     }
 
-    fn shown_rows(&self) -> Vec<Row> {
-        let st = self.st.borrow();
-        st.visible.iter().map(|&i| st.rows[i].clone()).collect()
-    }
-
     fn copy_all(&self) -> bool {
-        let rows = self.shown_rows();
-        if rows.is_empty() {
-            return false;
-        }
-        let refs: Vec<&Row> = rows.iter().collect();
-        let header = {
+        let table = {
             let st = self.st.borrow();
+            if st.visible.is_empty() {
+                return false;
+            }
             let git = match &st.git {
                 GitState::Found(g) => format!("git {}", g.version.split(".windows").next().unwrap_or(&g.version)),
                 _ => "git not found".into(),
@@ -1602,13 +1619,13 @@ impl App {
             if !st.name.trim().is_empty() {
                 h.push_str(&format!(" · name: {}", clean(st.name.trim())));
             }
-            h
+            crate::export::table(&st.shown_rows(), &self.view(), &h)
         };
-        (self.svc.copy)(&crate::export::table(&refs, &self.view(), &header))
+        (self.svc.copy)(&table)
     }
 
     fn save_csv(&self) {
-        if self.shown_rows().is_empty() {
+        if self.st.borrow().visible.is_empty() {
             return;
         }
         let name = format!("VibeRepos {}.csv", (self.svc.clock)(self.now()).1);
@@ -1623,9 +1640,7 @@ impl App {
     /// be a share that does not answer).
     fn save_to(&self, p: Option<PathBuf>) {
         let Some(p) = p else { return };
-        let rows = self.shown_rows();
-        let refs: Vec<&Row> = rows.iter().collect();
-        let body = crate::export::csv(&refs, &self.view(), &(self.svc.csv_format)(), &*self.svc.iso);
+        let body = crate::export::csv(&self.st.borrow().shown_rows(), &self.view(), &(self.svc.csv_format)(), &*self.svc.iso);
         self.bg(move |send| {
             let r = crate::prefs::write_atomic(&p, body.as_bytes()).map(|_| p.clone()).map_err(|e| crate::walk::error_words(&e));
             send(Msg::Saved(r));

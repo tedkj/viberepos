@@ -1,5 +1,5 @@
 //! The rows, pure: what each column says, the filters and their counts,
-//! the sort (ranks made once, a total order), the status line and the detail panel's lines.
+//! the sort (keys made once, a total order), the status line and the detail panel's lines.
 //! Every word the window, the copies and the CSV show is made here; text from outside is cleaned
 //! on the way.
 
@@ -474,29 +474,21 @@ pub fn ordinal_cmp(a: &[u16], b: &[u16]) -> Ordering {
     }
 }
 
-/// The display order: ranks made once (the key of each row), then a sort by (key, index): a total
-/// order whatever the names hold.
+/// Each key ends with the row index, so even identical paths and times have a total order.
 pub fn order(rows: &[Row], s: Sort) -> Vec<usize> {
     let mut idx: Vec<usize> = (0..rows.len()).collect();
     match s {
         Sort::Path => {
             let keys: Vec<(usize, Vec<u16>)> = rows.iter().map(|r| (r.found.root, crate::walk::units(&r.found.rel))).collect();
-            // Rank the paths once (ordinal, ignoring case), then sort integers.
-            let mut by: Vec<usize> = (0..rows.len()).collect();
-            by.sort_by(|&a, &b| keys[a].0.cmp(&keys[b].0).then_with(|| ordinal_cmp(&keys[a].1, &keys[b].1)).then(a.cmp(&b)));
-            let mut rank = vec![0usize; rows.len()];
-            for (n, &i) in by.iter().enumerate() {
-                rank[i] = n;
-            }
-            idx.sort_by_key(|&i| rank[i]);
+            idx.sort_unstable_by(|&a, &b| keys[a].0.cmp(&keys[b].0).then_with(|| ordinal_cmp(&keys[a].1, &keys[b].1)).then(a.cmp(&b)));
         }
         Sort::LastCommit => {
             let k: Vec<i64> = rows.iter().map(|r| r.last_commit_time().map_or(i64::MAX, |t| -t)).collect();
-            idx.sort_by_key(|&i| (k[i], i));
+            idx.sort_unstable_by_key(|&i| (k[i], i));
         }
         Sort::Fetched => {
             let k: Vec<i64> = rows.iter().map(|r| r.fetched_time().map_or(i64::MAX, |t| -t)).collect();
-            idx.sort_by_key(|&i| (k[i], i));
+            idx.sort_unstable_by_key(|&i| (k[i], i));
         }
     }
     idx
