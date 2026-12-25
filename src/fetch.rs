@@ -138,6 +138,8 @@ pub fn command() -> Vec<&'static str> {
 /// `rewritten_by_settings`.
 pub const REWRITTEN: &str = "the person's own git settings rewrite this remote to a place this command line does not fetch (url.<base>.insteadOf): fetch it yourself";
 
+pub const ALL_SKIPPED: &str = "all remotes are excluded by skipFetchAll";
+
 /// Why the command line skips a fetch whose remotes include one named with a leading `-`: such a
 /// name is never handed to git (it would read it as an option): the cli's `dash_remote`.
 pub const DASH_NAME: &str = "a remote's name starts with -, which git would read as an option, so this command line never hands it to git: fetch it yourself";
@@ -378,6 +380,7 @@ pub fn fetch(ctx: &Ctx, found: &Found) -> Outcome {
     // first failure is the answer.
     let result = match &remotes {
         None => ctx.call(&found.path, &args, &command(), crate::run::FETCH_TIMEOUT, true).map(|_| ()),
+        Some(names) if names.is_empty() => return Outcome::Skipped(ALL_SKIPPED.into()),
         Some(names) => {
             let mut first_err = None;
             for (i, n) in names.iter().enumerate() {

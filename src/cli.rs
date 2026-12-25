@@ -103,7 +103,7 @@ const ERROR_VALUES: &[&str] = &["alternates", "git_file", "link", "off_machine",
 const OPERATION_VALUES: &[&str] = &["rebasing", "am", "merging", "cherry_picking", "reverting", "bisecting"];
 const RESULT_VALUES: &[&str] = &["fetched", "failed", "skipped", "not_started"];
 const WHY_VALUES: &[&str] = &[
-    "no_git", "dubious", "config_unchecked", "fetch_command", "network_settings", "filter", "no_remote", "alternates", "git_file", "link", "off_machine", "device", "elsewhere", "odd_name", "sweep_cap", "needs_newer_git", "promisor_program", "broken", "not_checked", "gone", "read_failed", "config_changed", "rewritten_by_settings", "dash_remote", "remote_group", "needs_window", "locked", "unreachable", "repo_not_found", "timed_out", "failed", "deadline", "stopped",
+    "no_git", "dubious", "config_unchecked", "fetch_command", "network_settings", "filter", "no_remote", "alternates", "git_file", "link", "off_machine", "device", "elsewhere", "odd_name", "sweep_cap", "needs_newer_git", "promisor_program", "broken", "not_checked", "gone", "read_failed", "skip_fetch_all", "config_changed", "rewritten_by_settings", "dash_remote", "remote_group", "needs_window", "locked", "unreachable", "repo_not_found", "timed_out", "failed", "deadline", "stopped",
 ];
 const ROOT_STATE_VALUES: &[&str] = &["ok", "not_found", "not_a_folder", "unknown_folder", "link_elsewhere", "not_a_path", "relative", "device", "verbatim_share", "server_form", "unknown_server", "stream", "unreadable"];
 const SETTING_VALUES: &[&str] = &[
@@ -183,12 +183,12 @@ const FETCH: Cmd = Cmd {
     args: &[Arg { name: "repo", ty: Type::Path, required: false, many: true, meaning: "Fetch only these repositories (each a repo's own folder, at most 64); left out: every repo under the saved roots." }],
     options: &[core::limit(1, LIMIT_MAX, LIMIT, "How many repos are listed in fetched."), core::private(PRIVATE)],
     examples: &["fetch", "fetch D:\\Code\\MyApp D:\\Code\\Site", "fetch --out fetch.json"],
-    result: "summary (counts, and how many repos are behind now), git { path, version }, git_passed_over, git_passed_over_total, saved, roots and walked (as scan gives them; roots and walked only when no repo is named), counts { repos, attempted, fetched, failed, skipped, not_started, behind }, fetched [ { path, name, result (of result_values), why (of why_values; null when fetched), git_says (git's first line for failed, a URL's user part and query removed, at most 200 characters; else null), upstream { name, ahead, behind, gone } (read again after the fetch; null when none) } ], fetched_total, more, withheld. Worktrees of one repository are fetched once, together. A repo that failed or was not started (the 90 seconds were up, or stop), or a walk of the saved roots cut short before it saw every folder (at 200 000 folders, its time limit or stop): error partial (state failed_items, folder_cap, deadline or stopped), the result kept. No saved roots and no repo named: refused, state no_roots; git not found: refused, state no_git; the git.exe it would use is on another machine, reached through a link or named oddly: refused, state git_refused (its path in path, why in detail, as scan's git_refused.why), and no other git is used in its place.",
+    result: "summary (counts, and how many repos are behind now), git { path, version }, git_passed_over, git_passed_over_total, saved, roots and walked (as scan gives them; roots and walked only when no repo is named), counts { repos, attempted, fetched, failed, skipped, not_started, behind, unknown }, fetched [ { path, name, result (of result_values), why (of why_values; null when fetched), git_says (git's first line for failed, a URL's user part and query removed, at most 200 characters; else null), upstream { name, ahead, behind, gone } (null unless the branch was checked against a fetched remote. The unknown count covers failures, repos never started and fetched repos without a checked upstream) } ], fetched_total, more, withheld. Worktrees of one repository are fetched once, together. A repo that failed or was not started (the 90 seconds were up, or stop), or a walk of the saved roots cut short before it saw every folder (at 200 000 folders, its time limit or stop): error partial (state failed_items, folder_cap, deadline or stopped), the result kept. No saved roots and no repo named: refused, state no_roots; git not found: refused, state no_git; the git.exe it would use is on another machine, reached through a link or named oddly: refused, state git_refused (its path in path, why in detail, as scan's git_refused.why), and no other git is used in its place.",
     notes: &[
         "What fetch can write: it fetches every remote of each repo, as the window's Fetch all does (git fetch --recurse-submodules=no <remote>, one call per remote; a remote the repo's own config sets to skipFetchAll, or to its old synonym skipDefaultUpdate, is passed over, as fetch --all passes it over), which updates remote-tracking refs (refs/remotes/...) and FETCH_HEAD, brings tags it does not have yet (an existing tag is never overwritten) and adds the objects they need. Your own prune settings are kept (fetch.prune, remote.<name>.prune; fetch.pruneTags in your own git config): with them on, remote-tracking refs of branches deleted on the server go, as they would in the window or a terminal. No working tree, branch, stash or config is touched; gc, maintenance, the commit-graph write, hooks, fsmonitor, filters and the ext:: transport are off. A repo whose own config fetches into any other refs (remote.<name>.fetch, refs/tags/ included) or prunes tags (pruneTags) is skipped. A second fetch is harmless.",
         "Who it contacts: each fetched repo's remotes as git opens them after your own url.<base>.insteadOf rewrites (the hosts in their https, ssh, plain http or git:// URLs, or a repository folder on this PC), through your git, its SSH and your credential helper, nothing else. Plain http and git:// carry no encryption: a sign-in your credential helper gives an http remote can be read on the way, as in the window. Names are resolved by Windows: a remote's host name of one label (no dot, such as nas) may go out by LLMNR or mDNS to every device on the local network, as for any app on this PC.",
         "Nothing ever asks you: no sign-in window, no terminal prompt, no SSH host-key question. A repo that would need one fails with why needs_window: fetch it once in a terminal or in the window yourself.",
-        "Skipped, never fetched (why): its config defines a remote group (remote_group: any remotes.<group> key; a fetch by that name would reach the group's members, which nobody checked), its config names a program for fetch (fetch_command), or sets how fetch reaches the network or what it writes (network_settings: any http.* or url.* setting, credential.* beyond the helper, remote.<name>.proxy, a remote URL that is not https, ssh, plain http or git:// to a host or a repository folder on this PC (a share, a remote helper such as ext::), fetch.bundleURI, a fetch refspec writing outside refs/remotes, pruneTags, a remote without a url, legacy remote files in remotes\\ or branches\\), or a file git reads leads elsewhere (link, off_machine, device, elsewhere, sweep_cap). The window's Fetch all skips the same repos.",
+        "Skipped, never fetched (why): all remotes are excluded by skipFetchAll (skip_fetch_all), its config defines a remote group (remote_group: any remotes.<group> key; a fetch by that name would reach the group's members, which nobody checked), its config names a program for fetch (fetch_command), or sets how fetch reaches the network or what it writes (network_settings: any http.* or url.* setting, credential.* beyond the helper, remote.<name>.proxy, a remote URL that is not https, ssh, plain http or git:// to a host or a repository folder on this PC (a share, a remote helper such as ext::), fetch.bundleURI, a fetch refspec writing outside refs/remotes, pruneTags, a remote without a url, legacy remote files in remotes\\ or branches\\), or a file git reads leads elsewhere (link, off_machine, device, elsewhere, sweep_cap). The window's Fetch all skips the same repos.",
         "A repository folder on this PC is fetched when its remote URL is an absolute drive path (X:\\a\\b or X:/a/b) or file:///X:/a/b, each part a plain name: no %, no part ending in a dot or a space, no device name such as CON, NUL or COM1, no . or .. part, no trailing / or /.git; anything else is network_settings. A junction on the way to it is followed when it leads to a folder on this PC; the folder it leads to is looked at, and the junction must still lead there when the fetch starts. Right before each fetch git is asked, with no network, what it will open (git remote -v: each remote's fetch URL with your own url.<base>.insteadOf rewrites applied, a remote set only in your own global git config included); each of those URLs is judged as above, and the repo is skipped (rewritten_by_settings) only when one leads somewhere this command line never fetches. A remote whose name starts with - is never handed to git (it would read it as an option): the repo is skipped (dash_remote). Each fetch may use only the transports those URLs need (file, https, ssh, http or git: GIT_ALLOW_PROTOCOL and protocol.<name>.allow), and when ssh is not one of them, ssh is set to a program that cannot run.",
     ],
     values: &[("result", RESULT_VALUES), ("why", WHY_VALUES)],
@@ -1457,6 +1457,9 @@ fn fetch_rule(r: &Row, v: &View) -> Option<&'static str> {
     if crate::gitconfig::filter_overrides(&c.filters).is_none() {
         return Some("filter");
     }
+    if info.remotes.as_ref().is_ok_and(|remotes| !remotes.is_empty() && remotes.iter().all(|r| c.skip_fetch_all.contains(&r.name))) {
+        return Some("skip_fetch_all");
+    }
     // The person's own rewrites (and the remotes' names), judged as fetch judges them.
     c.rewritten.map(crate::fetch::Unfetched::code)
 }
@@ -2228,6 +2231,7 @@ fn finish_fetch(git: gitexe::Found, mut rows: Vec<Row>, walked: Walked, given: V
                         Fetched::Skipped(w) if w == crate::fetch::REWRITTEN => Fetch { result: "skipped", why: Some("rewritten_by_settings"), says: None },
                         // A remote named with a leading `-` (never handed to git).
                         Fetched::Skipped(w) if w == crate::fetch::DASH_NAME => Fetch { result: "skipped", why: Some("dash_remote"), says: None },
+                        Fetched::Skipped(w) if w == crate::fetch::ALL_SKIPPED => Fetch { result: "skipped", why: Some("skip_fetch_all"), says: None },
                         // Its config changed since the read (the engine checks again right before).
                         Fetched::Skipped(_) => Fetch { result: "skipped", why: Some("config_changed"), says: None },
                     };
@@ -2260,6 +2264,14 @@ fn finish_fetch(git: gitexe::Found, mut rows: Vec<Row>, walked: Walked, given: V
     Ok((git, given, walked, FetchDone { rows, fetches, cut, walk: None }, ms))
 }
 
+/// Fetching another remote does not refresh this branch's upstream.
+fn checked_upstream(r: &Row, f: &Fetch) -> bool {
+    let Some(i) = &r.info else { return false };
+    let Ok(s) = &i.status else { return false };
+    let Some(upstream) = &s.upstream else { return false };
+    f.result == "fetched" && s.ab.is_some() && !i.config.skip_fetch_all.iter().any(|name| upstream.strip_prefix(name.as_str()).is_some_and(|tail| tail.starts_with('/')))
+}
+
 /// A fetch's counts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct FetchCounts {
@@ -2270,11 +2282,14 @@ struct FetchCounts {
     skipped: u64,
     not_started: u64,
     behind: u64,
+    // Older run files did not distinguish unchecked upstreams.
+    unknown: Option<u64>,
 }
 
 impl FetchCounts {
     fn of(d: &FetchDone) -> FetchCounts {
         let mut c = FetchCounts { repos: d.rows.len() as u64, ..FetchCounts::default() };
+        let mut unknown = 0;
         for (r, f) in d.rows.iter().zip(&d.fetches) {
             match f.result {
                 "fetched" => c.fetched += 1,
@@ -2282,14 +2297,19 @@ impl FetchCounts {
                 "skipped" => c.skipped += 1,
                 _ => c.not_started += 1,
             }
-            c.behind += u64::from(f.result == "fetched" && r.behind() > 0);
+            if checked_upstream(r, f) {
+                c.behind += u64::from(r.behind() > 0);
+            } else if f.result != "skipped" {
+                unknown += 1;
+            }
         }
+        c.unknown = Some(unknown);
         c.attempted = c.fetched + c.failed;
         c
     }
 
     fn json(&self) -> J {
-        obj! { "repos" => self.repos, "attempted" => self.attempted, "fetched" => self.fetched, "failed" => self.failed, "skipped" => self.skipped, "not_started" => self.not_started, "behind" => self.behind }
+        obj! { "repos" => self.repos, "attempted" => self.attempted, "fetched" => self.fetched, "failed" => self.failed, "skipped" => self.skipped, "not_started" => self.not_started, "behind" => self.behind, "unknown" => self.unknown }
     }
 
     /// "Fetched 29 of 31: 2 failed. 4 repos are behind now. 9 skipped."
@@ -2322,10 +2342,14 @@ impl FetchCounts {
             s.push_str(&format!(" {} not started.", self.not_started));
         }
         s.push_str(&match self.behind {
-            0 => " None of them is behind now.".to_string(),
+            0 if self.unknown == Some(0) && self.fetched > 0 => " None of them is behind now.".to_string(),
+            0 => String::new(),
             1 => " 1 repo is behind now.".to_string(),
             n => format!(" {n} repos are behind now."),
         });
+        if let Some(n) = self.unknown && n > 0 {
+            s.push_str(&format!(" Could not check whether {n} {} behind.", if n == 1 { "repo is" } else { "repos are" }));
+        }
         if self.skipped > 0 {
             s.push_str(&format!(" {} skipped.", self.skipped));
         }
@@ -2356,7 +2380,7 @@ fn fetch_result(git: &gitexe::Found, given: &[Checked], walked: &Walked, d: &Fet
         .map(|&i| {
             let (r, f) = (&d.rows[i], &d.fetches[i]);
             let (path, lossy) = shown.path(&r.found.path);
-            let mut j = obj! { "path" => path, "name" => outside(&r.found.name()), "result" => f.result, "why" => f.why, "git_says" => f.says.as_deref().map(|s| mask_text(s, a.private)), "upstream" => upstream_of(r) };
+            let mut j = obj! { "path" => path, "name" => outside(&r.found.name()), "result" => f.result, "why" => f.why, "git_says" => f.says.as_deref().map(|s| mask_text(s, a.private)), "upstream" => if checked_upstream(r, f) { upstream_of(r) } else { J::Null } };
             if lossy {
                 j.set("lossy", true);
             }
@@ -2848,7 +2872,7 @@ impl Counts {
 
 impl FetchCounts {
     fn from_value(v: &V) -> Option<FetchCounts> {
-        Some(FetchCounts { repos: u(v, "repos")?, attempted: u(v, "attempted")?, fetched: u(v, "fetched")?, failed: u(v, "failed")?, skipped: u(v, "skipped")?, not_started: u(v, "not_started")?, behind: u(v, "behind")? })
+        Some(FetchCounts { repos: u(v, "repos")?, attempted: u(v, "attempted")?, fetched: u(v, "fetched")?, failed: u(v, "failed")?, skipped: u(v, "skipped")?, not_started: u(v, "not_started")?, behind: u(v, "behind")?, unknown: u(v, "unknown") })
     }
 }
 
