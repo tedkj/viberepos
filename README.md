@@ -10,7 +10,7 @@ half done, a branch whose upstream is gone, no remote at all, and how old that k
 the list, open a repo in Explorer or a terminal, copy the list as a plain-text table, or save it as CSV.
 
 It is strictly read-only. The one thing that touches your repos is **Fetch all**, when you press
-it, and that only updates the remote branches, the same as `git fetch`. It never commits, pushes,
+it, and that only updates the remote branches and tags, the same as `git fetch`. It never commits, pushes,
 pulls, checks out or stashes, and it switches off the hooks and filters a repo's own config
 would otherwise run.
 
