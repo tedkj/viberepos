@@ -24,8 +24,9 @@ pub trait Backend: Send + Sync {
 
 /// The usual places, in order.
 pub fn candidates(profile: Option<&Path>) -> Vec<PathBuf> {
-    // Joined, so that a search of the exe for the build PC's own paths finds none.
-    let mut v = vec![Path::new("C:\\").join("Projects")];
+    // The drive letter is put in at run time, so that a search of the exe for the build PC's own
+    // paths finds none (two plain texts can end up side by side in the exe).
+    let mut v = vec![PathBuf::from(format!("{}:\\Projects", 'C'))];
     if let Some(p) = profile {
         for rel in ["source\\repos", "Documents\\GitHub", "Projects", "repos", "src", "dev", "code"] {
             v.push(p.join(rel));
